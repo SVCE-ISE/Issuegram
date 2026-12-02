@@ -24,7 +24,9 @@ class NotificationRepositoryImpl(
                 ticketId = notif.ticketId,
                 issueTitle = notif.issueTitle,
                 status = notif.status ?: com.svce.issuegram.data.model.IssueStatus.Open,
-                milestoneTitle = notif.message
+                milestoneTitle = notif.message,
+                kind = notif.kind.name,
+                notificationKey = notif.id
             )
         }
     }

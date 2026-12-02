@@ -10,7 +10,7 @@ import com.svce.issuegram.data.model.IssueStatus
 import java.time.Instant
 
 /**
- * Receives FCM status update pushes for the reporting user even when the app is backgrounded,
+ * Receives FCM status update & reply pushes even when the app is backgrounded or closed,
  * and keeps `users/{uid}.fcmToken` up to date on token rotation.
  */
 class IssuegramMessagingService : FirebaseMessagingService() {
@@ -39,7 +39,7 @@ class IssuegramMessagingService : FirebaseMessagingService() {
         val actorId = data["actorId"]
         val targetUserId = data["userId"]
 
-        // Never show a status-change notification on the admin's own device or for another account
+        // Never show a notification on the actor's own device or for another account
         if (!actorId.isNullOrBlank() && actorId == currentUid) return
         if (!targetUserId.isNullOrBlank() && currentUid != null && targetUserId != currentUid) return
 
@@ -54,13 +54,17 @@ class IssuegramMessagingService : FirebaseMessagingService() {
             ?: message.notification?.title
             ?: ticketId
         val detail = data["message"] ?: message.notification?.body
+        val kind = data["kind"]
+        val notifId = data["notifId"]?.takeIf { it.isNotBlank() }
 
         SystemNotificationHelper.showStatusUpdateNotification(
             context = applicationContext,
             ticketId = ticketId,
             issueTitle = issueTitle,
             status = status,
-            milestoneTitle = detail
+            milestoneTitle = detail,
+            kind = kind,
+            notificationKey = notifId
         )
     }
 }
