@@ -2,6 +2,10 @@ package com.svce.issuegram.ui.map
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -44,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,8 +57,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,9 +74,11 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapType
@@ -325,31 +335,104 @@ fun CivicMapScreen(
                 val redMarker = remember { BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED) }
                 val orangeMarker = remember { BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE) }
 
-                filteredIssues.forEach { issue ->
-                    androidx.compose.runtime.key(issue.id) {
-                        val isHighOrCritical = issue.status.equals("CRITICAL", ignoreCase = true) ||
-                            issue.category.contains("Emergency", ignoreCase = true) ||
-                            issue.category.contains("Power", ignoreCase = true)
-                        Marker(
-                            state = rememberUpdatedMarkerState(position = issue.position),
-                            title = "${issue.ticketCode.ifBlank { "#" + issue.id }} - ${issue.title}",
-                            snippet = issue.locationName,
-                            icon = when {
-                                issue.isResolved -> greenMarker
-                                isHighOrCritical -> redMarker
-                                else -> orangeMarker
-                            },
-                            onClick = {
-                                selectedPinId.value = issue.id
-                                coroutineScope.launch {
-                                    cameraPositionState.animate(
-                                        CameraUpdateFactory.newLatLng(issue.position),
-                                        500
-                                    )
+                val density = LocalDensity.current.density
+                val activeClusterColor = MaterialTheme.colorScheme.primary.toArgb()
+                val resolvedClusterColor = Expressive.extendedColors.positive.toArgb()
+                val clusterIconCache = remember(activeClusterColor, resolvedClusterColor, density) {
+                    mutableMapOf<String, BitmapDescriptor>()
+                }
+
+                val zoomBucket by remember(cameraPositionState) {
+                    derivedStateOf { kotlin.math.round(cameraPositionState.position.zoom * 2f) / 2f }
+                }
+                val clusteredItems = remember(filteredIssues, zoomBucket) {
+                    clusterCivicPins(filteredIssues, zoomBucket)
+                }
+
+                clusteredItems.forEach { item ->
+                    androidx.compose.runtime.key(item.stableKey) {
+                        when (item) {
+                            is MapClusterItem.AreaCluster -> {
+                                val badgeColor = if (item.allResolved) resolvedClusterColor else activeClusterColor
+                                val cacheKey = "${formatClusterCount(item.count)}_${item.allResolved}"
+                                val clusterIcon = remember(cacheKey, badgeColor, density) {
+                                    clusterIconCache.getOrPut(cacheKey) {
+                                        createClusterMarkerIcon(
+                                            count = item.count,
+                                            fillColorArgb = badgeColor,
+                                            density = density
+                                        )
+                                    }
                                 }
-                                true
+                                Marker(
+                                    state = rememberUpdatedMarkerState(position = item.center),
+                                    title = "${item.count} ${if (item.count == 1) "issue" else "issues"} in this area",
+                                    icon = clusterIcon,
+                                    anchor = Offset(0.5f, 0.5f),
+                                    zIndex = 2f,
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            if (item.pins.size == 1) {
+                                                val only = item.pins.first()
+                                                selectedPinId.value = only.id
+                                                cameraPositionState.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(only.position, 15.5f),
+                                                    450
+                                                )
+                                            } else {
+                                                selectedPinId.value = null
+                                                val boundsBuilder = LatLngBounds.builder()
+                                                item.pins.forEach { boundsBuilder.include(it.position) }
+                                                val bounds = boundsBuilder.build()
+                                                val isSameSpot = kotlin.math.abs(bounds.northeast.latitude - bounds.southwest.latitude) < 0.0001 &&
+                                                    kotlin.math.abs(bounds.northeast.longitude - bounds.southwest.longitude) < 0.0001
+                                                if (isSameSpot) {
+                                                    val nextZoom = (cameraPositionState.position.zoom + 2f).coerceAtMost(18f)
+                                                    cameraPositionState.animate(
+                                                        CameraUpdateFactory.newLatLngZoom(item.center, nextZoom),
+                                                        450
+                                                    )
+                                                } else {
+                                                    val padPx = (72f * density).toInt()
+                                                    cameraPositionState.animate(
+                                                        CameraUpdateFactory.newLatLngBounds(bounds, padPx),
+                                                        450
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        true
+                                    }
+                                )
                             }
-                        )
+
+                            is MapClusterItem.SinglePin -> {
+                                val issue = item.pin
+                                val isHighOrCritical = issue.status.equals("CRITICAL", ignoreCase = true) ||
+                                    issue.category.contains("Emergency", ignoreCase = true) ||
+                                    issue.category.contains("Power", ignoreCase = true)
+                                Marker(
+                                    state = rememberUpdatedMarkerState(position = issue.position),
+                                    title = "${issue.ticketCode.ifBlank { "#" + issue.id }} - ${issue.title}",
+                                    snippet = issue.locationName,
+                                    icon = when {
+                                        issue.isResolved -> greenMarker
+                                        isHighOrCritical -> redMarker
+                                        else -> orangeMarker
+                                    },
+                                    onClick = {
+                                        selectedPinId.value = issue.id
+                                        coroutineScope.launch {
+                                            cameraPositionState.animate(
+                                                CameraUpdateFactory.newLatLng(issue.position),
+                                                500
+                                            )
+                                        }
+                                        true
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -829,4 +912,64 @@ private fun MapSelectedIssueCard(
             }
         }
     }
+}
+
+private fun createClusterMarkerIcon(
+    count: Int,
+    fillColorArgb: Int,
+    density: Float
+): BitmapDescriptor {
+    val label = formatClusterCount(count)
+    val coreRadiusDp = when {
+        count >= 100 -> 24f
+        count >= 10 -> 21f
+        else -> 18f
+    }
+    val haloRadiusDp = coreRadiusDp + 7f
+    val sizePx = ((haloRadiusDp * 2f + 4f) * density).toInt().coerceAtLeast(1)
+    val cx = sizePx / 2f
+    val coreRadiusPx = coreRadiusDp * density
+    val haloRadiusPx = haloRadiusDp * density
+
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    // Translucent outer halo circle
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = (fillColorArgb and 0x00FFFFFF) or (0x38 shl 24)
+    }
+    canvas.drawCircle(cx, cx, haloRadiusPx, haloPaint)
+
+    // Solid primary/resolved inner circle
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = fillColorArgb
+    }
+    canvas.drawCircle(cx, cx, coreRadiusPx, fillPaint)
+
+    // Crisp white border ring
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = android.graphics.Color.WHITE
+        strokeWidth = 2.5f * density
+    }
+    canvas.drawCircle(cx, cx, coreRadiusPx, strokePaint)
+
+    // Bold centered white issue count
+    val textSizeDp = when {
+        count >= 100 -> 12f
+        count >= 10 -> 13.5f
+        else -> 14.5f
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = textSizeDp * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val textBaseline = cx - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(label, cx, textBaseline, textPaint)
+
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
