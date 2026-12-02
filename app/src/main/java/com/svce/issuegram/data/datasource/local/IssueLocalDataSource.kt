@@ -15,20 +15,26 @@ class IssueLocalDataSource {
     private val _issuesFlow = MutableStateFlow<List<Issue>>(emptyList())
     val issuesFlow: StateFlow<List<Issue>> = _issuesFlow.asStateFlow()
 
+    private fun matchesTicket(issueTicketId: String, targetTicketId: String): Boolean {
+        val cleanTarget = targetTicketId.removePrefix("#").trim()
+        if (cleanTarget.isEmpty()) return false
+        return issueTicketId.removePrefix("#").equals(cleanTarget, ignoreCase = true)
+    }
+
     suspend fun updateIssues(newIssues: List<Issue>) = mutex.withLock {
-        _issuesFlow.value = newIssues.distinctBy { it.ticketId.uppercase() }
+        _issuesFlow.value = newIssues.distinctBy { it.ticketId.removePrefix("#").uppercase() }
     }
 
     suspend fun addIssue(issue: Issue) = mutex.withLock {
         val updated = listOf(issue) + _issuesFlow.value.filterNot {
-            it.ticketId.equals(issue.ticketId, ignoreCase = true)
+            matchesTicket(it.ticketId, issue.ticketId)
         }
         _issuesFlow.value = updated
     }
 
     suspend fun toggleLike(ticketId: String) = mutex.withLock {
         val updated = _issuesFlow.value.map {
-            if (it.ticketId.equals(ticketId, ignoreCase = true) || it.ticketId.endsWith(ticketId, ignoreCase = true)) {
+            if (matchesTicket(it.ticketId, ticketId)) {
                 val newLiked = !it.isLikedByMe
                 val newLikes = if (newLiked) it.likes + 1 else (it.likes - 1).coerceAtLeast(0)
                 it.copy(isLikedByMe = newLiked, likes = newLikes)
@@ -40,9 +46,8 @@ class IssueLocalDataSource {
     }
 
     suspend fun deleteIssue(ticketId: String) = mutex.withLock {
-        _issuesFlow.value = _issuesFlow.value.filter {
-            !it.ticketId.equals(ticketId, ignoreCase = true) &&
-                !it.ticketId.endsWith(ticketId, ignoreCase = true)
+        _issuesFlow.value = _issuesFlow.value.filterNot {
+            matchesTicket(it.ticketId, ticketId)
         }
     }
 
@@ -50,7 +55,7 @@ class IssueLocalDataSource {
      * Updates an issue's status and milestones:
      * - Only the newly transitioned step is stamped with Instant.now().
      * - All previously completed steps keep their original timestamp.
-     * - Future steps have isCompleted = false and timestamp = null.
+     * - Future steps have isCompleted = false.
      */
     suspend fun updateStatus(
         ticketId: String,
@@ -60,15 +65,11 @@ class IssueLocalDataSource {
         var updatedIssueResult: Issue? = null
 
         _issuesFlow.value = _issuesFlow.value.map { issue ->
-            if (issue.ticketId.equals(ticketId, ignoreCase = true) || issue.ticketId.endsWith(ticketId, ignoreCase = true)) {
-                val targetStep = when (status) {
-                    IssueStatus.Open -> 1
-                    IssueStatus.Acknowledged -> 2
-                    IssueStatus.Assigned -> 3
-                    IssueStatus.InProgress -> 4
-                    IssueStatus.Resolved -> 5
-                    IssueStatus.Reopened -> 5
+            if (matchesTicket(issue.ticketId, ticketId)) {
+                if (!issue.status.canTransitionLinearlyTo(status)) {
+                    return@map issue
                 }
+                val targetStep = status.timelineIndex + 1
 
                 // If milestones are empty or incomplete, create standard 5-step milestone template
                 val existingMilestones = if (issue.milestones.size >= 5) {
@@ -117,9 +118,7 @@ class IssueLocalDataSource {
 
     suspend fun updateIssue(updatedIssue: Issue) = mutex.withLock {
         _issuesFlow.value = _issuesFlow.value.map {
-            if (it.ticketId.equals(updatedIssue.ticketId, ignoreCase = true) ||
-                it.ticketId.endsWith(updatedIssue.ticketId, ignoreCase = true)
-            ) {
+            if (matchesTicket(it.ticketId, updatedIssue.ticketId)) {
                 updatedIssue
             } else {
                 it
@@ -128,8 +127,6 @@ class IssueLocalDataSource {
     }
 
     suspend fun getIssue(ticketId: String): Issue? = mutex.withLock {
-        _issuesFlow.value.find {
-            it.ticketId.equals(ticketId, ignoreCase = true) || it.ticketId.endsWith(ticketId, ignoreCase = true)
-        }
+        _issuesFlow.value.find { matchesTicket(it.ticketId, ticketId) }
     }
 }

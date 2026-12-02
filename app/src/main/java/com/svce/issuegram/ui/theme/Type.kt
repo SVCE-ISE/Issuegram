@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.svce.issuegram.R
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Type system from the Expressive Kit.
@@ -22,7 +23,7 @@ import com.svce.issuegram.R
  * are variable fonts, so each cut is pinned to the style's own optical size (`opsz`).
  */
 
-private val familyCache = HashMap<Triple<Int, Int, Int>, FontFamily>()
+private val familyCache = ConcurrentHashMap<Triple<Int, Int, Int>, FontFamily>()
 
 /**
  * A variable font pinned to one optical size, with real cuts at each weight.

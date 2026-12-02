@@ -8,6 +8,8 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.svce.issuegram.di.AppContainer
 import com.svce.issuegram.di.DefaultAppContainer
+import com.svce.issuegram.util.DataUriFetcher
+import com.svce.issuegram.util.DataUriKeyer
 
 class IssuegramApplication :
     Application(),
@@ -54,6 +56,10 @@ class IssuegramApplication :
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .components {
+            add(DataUriKeyer())
+            add(DataUriFetcher.Factory())
+        }
         .memoryCache {
             MemoryCache.Builder(this)
                 .maxSizePercent(0.25)
@@ -66,7 +72,7 @@ class IssuegramApplication :
                 .build()
         }
         .respectCacheHeaders(false)
-        .crossfade(true)
+        .crossfade(false)
         .build()
 
     companion object {

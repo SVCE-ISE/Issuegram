@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.svce.issuegram.MainActivity
@@ -15,13 +14,13 @@ import com.svce.issuegram.data.model.IssueStatus
 object SystemNotificationHelper {
 
     const val CHANNEL_ID = "civic_status_updates"
-    private const val CHANNEL_NAME = "Civic Issue Updates"
-    private const val CHANNEL_DESC = "Notifications for civic issue status and milestone transitions"
 
     fun createNotificationChannel(context: Context) {
         val importance = NotificationManager.IMPORTANCE_HIGH
-        val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, importance).apply {
-            description = CHANNEL_DESC
+        val channelName = context.getString(R.string.notif_channel_name)
+        val channelDesc = context.getString(R.string.notif_channel_desc)
+        val channel = NotificationChannel(CHANNEL_ID, channelName, importance).apply {
+            description = channelDesc
             enableVibration(true)
             enableLights(true)
         }
@@ -51,12 +50,14 @@ object SystemNotificationHelper {
         )
 
         val statusName = status.name
-        val milestoneDetail = milestoneTitle?.takeIf { it.isNotBlank() } ?: "Milestone transition recorded"
-        val contentText = "$ticketId: $milestoneDetail ($statusName)"
+        val milestoneDetail = milestoneTitle?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.notif_default_milestone)
+        val contentText = context.getString(R.string.notif_content_format, ticketId, milestoneDetail, statusName)
+        val contentTitle = context.getString(R.string.notif_status_updated_title, statusName)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_report_alert)
-            .setContentTitle("Issuegram: Status Updated to $statusName")
+            .setContentTitle(contentTitle)
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$issueTitle\n$contentText"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

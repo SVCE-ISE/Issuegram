@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -53,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,10 +76,17 @@ import androidx.compose.ui.unit.lerp
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
 // Reduced motion
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Root-provided reduced motion flag so list items never execute synchronous Binder IPC
+ * (`Settings.Global.getFloat`) on the UI thread during scrolling.
+ */
+val LocalReducedMotion = staticCompositionLocalOf<Boolean?> { null }
 
 /**
  * True when the person has turned animations off (Settings > Accessibility > Remove animations,
@@ -86,6 +95,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun rememberReducedMotion(): Boolean {
+    LocalReducedMotion.current?.let { return it }
     val context = LocalContext.current
     return remember(context) {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -262,7 +272,7 @@ fun DigitRoll(text: String, style: TextStyle, modifier: Modifier = Modifier, con
 // Animated font weight (variable fonts)
 // ---------------------------------------------------------------------------------------------
 
-private val weightCache = HashMap<Triple<Int, Int, Int>, FontFamily>()
+private val weightCache = java.util.concurrent.ConcurrentHashMap<Triple<Int, Int, Int>, FontFamily>()
 
 /**
  * A variable-font family whose weight animates, so text can get visibly lighter or heavier with
@@ -369,7 +379,7 @@ fun SwipeToRevealRow(
     onHintShown: () -> Unit = {},
     action: @Composable BoxScope.() -> Unit = {
         Text(
-            "Delete",
+            androidx.compose.ui.res.stringResource(com.svce.issuegram.R.string.btn_delete),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onError,
             modifier = Modifier.align(Alignment.Center)
@@ -446,4 +456,81 @@ fun SwipeToRevealRow(
                 )
         ) { content() }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Staggered entrance & ambient live pulse
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Smooth, GPU-accelerated entrance (fade + subtle upward slide + gentle scale) driven by the
+ * active [MaterialTheme.motionScheme]. Staggers up to 5 items (40ms apart) so lists feel crisp
+ * without delaying later items, and skips spatial travel when reduced motion is enabled.
+ */
+@Composable
+fun Modifier.expressiveEntrance(index: Int = 0): Modifier {
+    val reduced = rememberReducedMotion()
+    val alpha = remember { Animatable(if (reduced) 1f else 0f) }
+    val progress = remember { Animatable(if (reduced) 1f else 0f) }
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val density = LocalDensity.current
+    val slideOffsetPx = remember(density) { with(density) { 14.dp.toPx() } }
+
+    LaunchedEffect(Unit) {
+        if (reduced) return@LaunchedEffect
+        val staggerMs = (index.coerceIn(0, 5)) * 40L
+        if (staggerMs > 0L) delay(staggerMs)
+        launch { alpha.animateTo(1f, effects) }
+        launch { progress.animateTo(1f, spatial) }
+    }
+
+    return graphicsLayer {
+        this.alpha = alpha.value
+        if (!reduced) {
+            val p = progress.value
+            translationY = (1f - p) * slideOffsetPx
+            val s = 0.97f + 0.03f * p
+            scaleX = s
+            scaleY = s
+        }
+    }
+}
+
+/**
+ * Subtle breathing dot indicator (e.g. unread alerts badge). Renders statically when reduced
+ * motion is enabled.
+ */
+@Composable
+fun PulsingDot(
+    color: androidx.compose.ui.graphics.Color,
+    size: Dp = 9.dp,
+    modifier: Modifier = Modifier
+) {
+    val reduced = rememberReducedMotion()
+    val pulseScaleState = if (reduced) {
+        null
+    } else {
+        val transition = rememberInfiniteTransition(label = "pulsingDot")
+        transition.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulsingDotScale"
+        )
+    }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                val s = pulseScaleState?.value ?: 1f
+                scaleX = s
+                scaleY = s
+            }
+            .size(size)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(color)
+    )
 }

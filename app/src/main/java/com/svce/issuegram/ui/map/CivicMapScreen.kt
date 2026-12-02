@@ -20,24 +20,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,15 +51,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
@@ -71,8 +81,11 @@ import com.svce.issuegram.data.location.currentDeviceLocation
 import com.svce.issuegram.data.location.getLastKnownLocation
 import com.svce.issuegram.data.model.CivicIssueDto
 import com.svce.issuegram.domain.displayTime
+import com.svce.issuegram.ui.components.IssuegramMediaImage
+import com.svce.issuegram.ui.theme.Expressive
 import kotlinx.coroutines.launch
 
+@Immutable
 data class CivicIssuePin(
     val id: String,
     val ticketCode: String,
@@ -82,8 +95,11 @@ data class CivicIssuePin(
     val position: LatLng,
     val isResolved: Boolean,
     val category: String,
-    val timestamp: String
+    val timestamp: String,
+    val photoUrl: String? = null
 )
+
+private fun CivicIssueDto.stablePinKey(): String = ticketCode.ifBlank { id.toString() }
 
 @Composable
 fun CivicMapScreen(
@@ -93,6 +109,8 @@ fun CivicMapScreen(
     isPickingLocation: Boolean = false,
     initialPickLocation: LatLng? = null,
     initialCenter: LatLng? = null,
+    focusRequestId: Int = 0,
+    onFocusConsumed: () -> Unit = {},
     onLocationPicked: (Double, Double) -> Unit = { _, _ -> },
     onCancelPickLocation: () -> Unit = {},
     bottomBarPadding: Dp = 0.dp
@@ -113,25 +131,20 @@ fun CivicMapScreen(
     }
 
     val displayIssues = issues
+    val initialLastKnown = remember(hasLocationPermission) {
+        if (hasLocationPermission) getLastKnownLocation(context) else null
+    }
 
-    val defaultCenter = remember(displayIssues, initialCenter) {
-        if (initialCenter != null) {
-            initialCenter
-        } else if (displayIssues.isNotEmpty()) {
-            LatLng(displayIssues.first().latitude, displayIssues.first().longitude)
-        } else {
-            // Check if device location is available, otherwise default to Chennai/Bangalore metro
-            val lastKnown = if (hasLocationPermission) getLastKnownLocation(context) else null
-            if (lastKnown != null) {
-                LatLng(lastKnown.latitude, lastKnown.longitude)
-            } else {
-                LatLng(13.0827, 80.2707)
-            }
+    val defaultCenter = remember(displayIssues, initialCenter, initialLastKnown) {
+        when {
+            initialCenter != null -> initialCenter
+            displayIssues.isNotEmpty() -> LatLng(displayIssues.first().latitude, displayIssues.first().longitude)
+            initialLastKnown != null -> LatLng(initialLastKnown.latitude, initialLastKnown.longitude)
+            else -> LatLng(13.0827, 80.2707)
         }
     }
 
     val cameraPositionState = rememberCameraPositionState {
-        val initialLastKnown = if (hasLocationPermission) getLastKnownLocation(context) else null
         val startCenter =
             initialPickLocation ?: initialCenter ?: initialLastKnown?.let { LatLng(it.latitude, it.longitude) } ?: defaultCenter
         val startZoom = if (initialPickLocation != null || initialCenter != null || initialLastKnown != null) 15f else 12.5f
@@ -194,11 +207,12 @@ fun CivicMapScreen(
         }
     }
 
-    LaunchedEffect(initialCenter) {
+    LaunchedEffect(initialCenter, focusRequestId) {
         if (initialCenter != null) {
             cameraPositionState.animate(
                 CameraUpdateFactory.newLatLngZoom(initialCenter, 16f)
             )
+            onFocusConsumed()
         }
     }
 
@@ -208,14 +222,21 @@ fun CivicMapScreen(
     val civicPins = remember(displayIssues) {
         displayIssues.map { issue ->
             CivicIssuePin(
-                issue.id.toString(), issue.ticketCode, issue.status, issue.title, issue.locationName,
-                LatLng(issue.latitude, issue.longitude), issue.isResolved, issue.category,
-                issue.createdAt ?: ""
+                id = issue.stablePinKey(),
+                ticketCode = issue.ticketCode,
+                status = issue.status,
+                title = issue.title,
+                locationName = issue.locationName,
+                position = LatLng(issue.latitude, issue.longitude),
+                isResolved = issue.isResolved,
+                category = issue.category,
+                timestamp = issue.createdAt ?: "",
+                photoUrl = issue.mediaUrls.firstOrNull()
             )
         }
     }
     var initiallyCentered by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(displayIssues.firstOrNull()?.id) {
+    LaunchedEffect(displayIssues.firstOrNull()?.stablePinKey()) {
         if (!initiallyCentered &&
             displayIssues.isNotEmpty() &&
             initialCenter == null &&
@@ -230,6 +251,19 @@ fun CivicMapScreen(
     }
 
     val selectedPinId = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isPickingLocation) {
+        if (isPickingLocation) {
+            selectedPinId.value = null
+        }
+    }
+
+    val mapBackNavState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = mapBackNavState,
+        isBackEnabled = !isPickingLocation && selectedPinId.value != null,
+        onBackCompleted = { selectedPinId.value = null }
+    )
 
     val inProgressCount = remember(civicPins) { civicPins.count { !it.isResolved } }
     val resolvedCount = remember(civicPins) { civicPins.count { it.isResolved } }
@@ -276,11 +310,14 @@ fun CivicMapScreen(
             }
         ) {
             if (isPickingLocation && pickedLatLng != null) {
+                val azureMarker = remember { BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE) }
+                val currentPick = pickedLatLng!!
+                val selectedLocationTitle = stringResource(R.string.map_selected_location)
                 Marker(
-                    state = rememberUpdatedMarkerState(position = pickedLatLng!!),
-                    title = "Selected Location",
-                    snippet = String.format(java.util.Locale.US, "%.6f, %.6f", pickedLatLng!!.latitude, pickedLatLng!!.longitude),
-                    icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
+                    state = rememberUpdatedMarkerState(position = currentPick),
+                    title = selectedLocationTitle,
+                    snippet = String.format(java.util.Locale.US, "%.6f, %.6f", currentPick.latitude, currentPick.longitude),
+                    icon = azureMarker
                 )
             }
             if (!isPickingLocation) {
@@ -330,16 +367,24 @@ fun CivicMapScreen(
                 shadowElevation = 4.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(onClick = onCancelPickLocation) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.btn_back),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Icon(
                         painter = painterResource(R.drawable.ic_map_pin),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.map_tap_to_pick),
                         style = MaterialTheme.typography.titleSmall,
@@ -372,7 +417,7 @@ fun CivicMapScreen(
                         onClick = { selectedFilter = "All" },
                         label = {
                             Text(
-                                text = "All (${civicPins.size})",
+                                text = stringResource(R.string.map_filter_all, civicPins.size),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (selectedFilter == "All") FontWeight.Bold else FontWeight.Medium
                                 )
@@ -402,14 +447,18 @@ fun CivicMapScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .background(
-                                        if (selectedFilter == "Active") MaterialTheme.colorScheme.onPrimary else Color(0xFFE65100),
+                                        if (selectedFilter == "Active") {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
                                         CircleShape
                                     )
                             )
                         },
                         label = {
                             Text(
-                                text = "Active ($inProgressCount)",
+                                text = stringResource(R.string.map_filter_active, inProgressCount),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (selectedFilter == "Active") FontWeight.Bold else FontWeight.Medium
                                 )
@@ -439,14 +488,18 @@ fun CivicMapScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .background(
-                                        if (selectedFilter == "Resolved") MaterialTheme.colorScheme.onPrimary else Color(0xFF2E7D32),
+                                        if (selectedFilter == "Resolved") {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            Expressive.extendedColors.positive
+                                        },
                                         CircleShape
                                     )
                             )
                         },
                         label = {
                             Text(
-                                text = "Resolved ($resolvedCount)",
+                                text = stringResource(R.string.map_filter_resolved, resolvedCount),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (selectedFilter == "Resolved") FontWeight.Bold else FontWeight.Medium
                                 )
@@ -492,12 +545,12 @@ fun CivicMapScreen(
                             )
                         }
                     ),
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painter = painterResource(R.drawable.ic_map),
-                            contentDescription = "Toggle Satellite",
+                            contentDescription = stringResource(R.string.map_toggle_satellite_desc),
                             modifier = Modifier.size(19.dp),
                             tint = if (isSatelliteView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
@@ -506,10 +559,16 @@ fun CivicMapScreen(
             }
         }
 
-        // My Location floating button (Bottom-Right, above bottom navigation bar and card)
-        val isCardVisible = !isPickingLocation && filteredIssues.any { it.id == selectedPinId.value }
+        // My Location floating button (Bottom-Right, above bottom navigation bar and card/picker)
+        val isCardVisible = remember(isPickingLocation, filteredIssues, selectedPinId.value) {
+            !isPickingLocation && filteredIssues.any { it.id == selectedPinId.value }
+        }
         val recenterBottomPadding by animateDpAsState(
-            targetValue = if (isCardVisible) bottomBarPadding + 195.dp else bottomBarPadding + 16.dp,
+            targetValue = when {
+                isPickingLocation -> bottomBarPadding + 148.dp
+                isCardVisible -> bottomBarPadding + 124.dp
+                else -> bottomBarPadding + 16.dp
+            },
             label = "recenterBottomPadding"
         )
 
@@ -538,23 +597,25 @@ fun CivicMapScreen(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.MyLocation,
-                    contentDescription = "My Location",
+                    contentDescription = stringResource(R.string.map_my_location_desc),
                     modifier = Modifier.size(22.dp),
                     tint = if (hasLocationPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Selected Issue Floating Bottom Card
-        MapSelectedIssueCard(
-            pins = filteredIssues,
-            selectedPinId = selectedPinId,
-            issues = displayIssues,
-            onOpenIssue = onOpenIssue,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 14.dp, end = 14.dp, bottom = bottomBarPadding + 12.dp)
-        )
+        // Selected Issue Floating Bottom Card (hidden while picking location for a new report)
+        if (!isPickingLocation) {
+            MapSelectedIssueCard(
+                pins = filteredIssues,
+                selectedPinId = selectedPinId,
+                issues = displayIssues,
+                onOpenIssue = onOpenIssue,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 14.dp, end = 14.dp, bottom = bottomBarPadding + 12.dp)
+            )
+        }
 
         if (isPickingLocation) {
             Surface(
@@ -614,6 +675,19 @@ fun CivicMapScreen(
     }
 }
 
+private fun mapPinStatusLabelRes(rawStatus: String, isResolved: Boolean): Int {
+    if (isResolved) return R.string.status_resolved
+    return when (rawStatus.trim().uppercase(java.util.Locale.US)) {
+        "RESOLVED" -> R.string.status_resolved
+        "ACKNOWLEDGED" -> R.string.status_acknowledged
+        "ASSIGNED" -> R.string.status_assigned
+        "IN_PROGRESS", "INPROGRESS" -> R.string.status_in_progress
+        "REOPENED" -> R.string.status_reopened
+        else -> R.string.status_open
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MapSelectedIssueCard(
     pins: List<CivicIssuePin>,
@@ -622,113 +696,134 @@ private fun MapSelectedIssueCard(
     onOpenIssue: (CivicIssueDto) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val selectedPin = pins.firstOrNull { it.id == selectedPinId.value }
+    val selectedPin = remember(pins, selectedPinId.value) {
+        pins.firstOrNull { it.id == selectedPinId.value }
+    }
     AnimatedVisibility(
         visible = selectedPin != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+        enter = slideInVertically(
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            initialOffsetY = { it }
+        ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        exit = slideOutVertically(
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            targetOffsetY = { it }
+        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
         modifier = modifier
     ) {
         selectedPin?.let { pin ->
+            val statusColor = if (pin.isResolved) {
+                Expressive.extendedColors.positive
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            val statusLabel = stringResource(mapPinStatusLabelRes(pin.status, pin.isResolved))
+            val ticketLabel = pin.ticketCode.ifBlank { "#${pin.id}" }
+            val timeLabel = remember(pin.timestamp) { displayTime(pin.timestamp) }
+
             Card(
-                onClick = { issues.firstOrNull { it.id.toString() == pin.id }?.let(onOpenIssue) },
-                shape = MaterialTheme.shapes.large,
+                onClick = { issues.firstOrNull { it.stablePinKey() == pin.id }?.let(onOpenIssue) },
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(RoundedCornerShape(14.dp))
                     ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                        IssuegramMediaImage(
+                            mediaRef = pin.photoUrl,
+                            contentDescription = pin.title,
+                            contentScale = ContentScale.Crop,
+                            fallbackDrawableRes = R.drawable.image_placeholder,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(statusColor, CircleShape)
+                            )
                             Text(
-                                text = pin.ticketCode.ifBlank { "#${pin.id}" },
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = stringResource(R.string.map_reported_meta, statusLabel, pin.category),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = if (pin.isResolved) {
-                                Color(0xFF1B5E20).copy(alpha = 0.85f)
-                            } else {
-                                Color(0xFFE65100).copy(alpha = 0.85f)
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(5.dp)
-                                        .background(Color.White, CircleShape)
-                                )
-                                Text(
-                                    text = pin.status.replace('_', ' '),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = pin.title,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_map_pin),
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
                         Text(
-                            text = pin.locationName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = pin.title,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_map_pin),
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            )
+                            Text(
+                                text = pin.locationName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Text(
+                            text = stringResource(R.string.map_reported_meta, ticketLabel, timeLabel),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = "Reported: ${displayTime(pin.timestamp)} • Category: ${pin.category}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

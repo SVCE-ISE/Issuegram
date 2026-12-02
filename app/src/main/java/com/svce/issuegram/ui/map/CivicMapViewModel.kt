@@ -13,7 +13,15 @@ class CivicMapViewModel(
 ) : ViewModel() {
 
     val issues = getFeedIssuesUseCase()
-        .map { list -> list.map { IssueMapper.toCivicDto(it) } }
+        .map { list ->
+            list.mapIndexed { idx, issue ->
+                IssueMapper.toCivicDto(
+                    issue = issue,
+                    id = idx.toLong() + 1L,
+                    authorId = issue.reporterId.ifBlank { issue.authorId.orEmpty() }
+                )
+            }
+        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

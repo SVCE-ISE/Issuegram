@@ -7,4 +7,5 @@ interface NotificationRemoteDataSource {
     suspend fun fetchNotifications(): List<Notification>
     fun observeNotifications(): Flow<List<Notification>>
     suspend fun markAllAsRead()
+    suspend fun clearAllNotifications() {}
 }

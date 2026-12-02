@@ -35,8 +35,7 @@ class EndToEndUserFlowTest {
         val remote = object : IssueRemoteDataSource {
             override fun observeIssues(): Flow<List<Issue>> = sharedRemoteFeed
             override suspend fun fetchIssues(): List<Issue> = sharedRemoteFeed.value
-            override suspend fun fetchIssueById(ticketId: String): Issue? =
-                sharedRemoteFeed.value.firstOrNull { it.ticketId == ticketId }
+            override suspend fun fetchIssueById(ticketId: String): Issue? = sharedRemoteFeed.value.firstOrNull { it.ticketId == ticketId }
 
             override suspend fun postIssue(issue: Issue): Issue {
                 val saved = issue.copy(reporterId = "user-A")
@@ -46,8 +45,7 @@ class EndToEndUserFlowTest {
 
             override suspend fun toggleLike(ticketId: String) {}
             override suspend fun deleteIssue(ticketId: String): Result<Unit> = Result.success(Unit)
-            override suspend fun editIssue(ticketId: String, title: String, description: String?, locationName: String?) =
-                Result.failure<Issue>(UnsupportedOperationException())
+            override suspend fun editIssue(ticketId: String, title: String, description: String?, locationName: String?) = Result.failure<Issue>(UnsupportedOperationException())
 
             override suspend fun updateStatus(
                 ticketId: String,
@@ -103,8 +101,9 @@ class EndToEndUserFlowTest {
         assertEquals(1, repo.getUserIssues("user-A", "Civic Reporter").first().size)
         assertEquals(0, repo.getUserIssues("user-B", "Civic Reporter").first().size)
 
-        // 4. Admin updates status -> User A receives notification once
-        assertTrue(repo.updateStatus(created.ticketId, IssueStatus.InProgress).isSuccess)
-        assertEquals(listOf("notif-InProgress"), firedToUserA)
+        // 4. Admin advances status linearly -> User A receives notification once; reverting is locked
+        assertTrue(repo.updateStatus(created.ticketId, IssueStatus.Acknowledged).isSuccess)
+        assertEquals(listOf("notif-Acknowledged"), firedToUserA)
+        assertTrue(repo.updateStatus(created.ticketId, IssueStatus.Open).isFailure)
     }
 }

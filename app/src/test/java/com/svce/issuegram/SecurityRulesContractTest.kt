@@ -36,6 +36,19 @@ class SecurityRulesContractTest {
             "Overly permissive user write rule must not exist",
             rules.contains("match /users/{userId} {\n      allow read: if true;\n      allow write: if request.auth != null;")
         )
+        assertTrue(
+            "Issue replies subcollection must be defined",
+            rules.contains("match /replies/{replyId}")
+        )
+        assertTrue(
+            "Issue replies create must restrict to admins or the issue reporter",
+            rules.contains("isAdmin() || isIssueReporter(issueId)")
+        )
+        assertTrue(
+            "Issue status updates must enforce linear forward-only locked transitions",
+            rules.contains("isValidStatusTransition()") &&
+                rules.contains("statusStep(request.resource.data.status) == statusStep(resource.data.status) + 1")
+        )
     }
 
     @Test

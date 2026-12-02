@@ -43,11 +43,14 @@ fun IssuegramMediaImage(
             modifier = modifier
         )
     } else {
-        AsyncImage(
-            model = coil.request.ImageRequest.Builder(context)
+        val imageRequest = remember(context, mediaRef) {
+            coil.request.ImageRequest.Builder(context)
                 .data(mediaRef)
                 .crossfade(true)
-                .build(),
+                .build()
+        }
+        AsyncImage(
+            model = imageRequest,
             contentDescription = contentDescription,
             contentScale = contentScale,
             placeholder = painterResource(fallbackDrawableRes),

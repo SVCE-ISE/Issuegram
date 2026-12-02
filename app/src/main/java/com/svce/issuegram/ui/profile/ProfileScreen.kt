@@ -1,5 +1,6 @@
 package com.svce.issuegram.ui.profile
 
+import android.content.ClipData
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,15 +17,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AssignmentTurnedIn
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -32,14 +37,20 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -57,19 +68,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.svce.issuegram.R
@@ -77,6 +90,9 @@ import com.svce.issuegram.data.model.CivicIssueDto
 import com.svce.issuegram.data.model.IssueFlagDto
 import com.svce.issuegram.data.model.UserProfileDto
 import com.svce.issuegram.ui.components.IssuegramMediaImage
+import com.svce.issuegram.ui.motion.DigitRoll
+import com.svce.issuegram.ui.motion.expressiveEntrance
+import com.svce.issuegram.ui.theme.Expressive
 import com.svce.issuegram.ui.theme.IssuegramShapeDefaults
 import kotlinx.coroutines.launch
 
@@ -94,12 +110,14 @@ fun ProfileScreen(
     onUpdateName: (String, () -> Unit) -> Unit = { _, _ -> },
     onRemoveAvatar: () -> Unit = {},
     profileBusy: Boolean = false,
+    onBack: (() -> Unit)? = null,
     onOpenIssue: (CivicIssueDto) -> Unit = {},
     onCreate: () -> Unit = {},
     errorMessage: String? = null,
     isModerator: Boolean = false,
     moderationFlags: List<IssueFlagDto> = emptyList(),
     onReviewFlag: (Long, String) -> Unit = { _, _ -> },
+    bottomBarPadding: Dp = 0.dp,
     onSignOut: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
@@ -113,6 +131,8 @@ fun ProfileScreen(
     val effectiveBusy = profileBusy || vmBusy
     val effectiveErrorMessage = errorMessage ?: vmError
 
+    val defaultReporterName = stringResource(R.string.profile_default_name)
+    val defaultReporterBio = stringResource(R.string.profile_default_bio)
     val activeUser = currentUser ?: vmUser?.let { domainUser ->
         UserProfileDto(
             id = domainUser.id,
@@ -124,12 +144,12 @@ fun ProfileScreen(
             isAdmin = domainUser.isAdmin
         )
     } ?: UserProfileDto(
-        id = "user_me",
+        id = "",
         username = "citizen",
-        displayName = "Citizen Reporter",
+        displayName = defaultReporterName,
         avatarUrl = null,
         email = "",
-        bio = "Civic Citizen Reporter",
+        bio = defaultReporterBio,
         isAdmin = false
     )
     val isAdminEffective = activeUser.isAdmin
@@ -162,7 +182,70 @@ fun ProfileScreen(
     }
     var issueToEdit by remember { mutableStateOf<CivicIssueDto?>(null) }
     var issueToDelete by remember { mutableStateOf<CivicIssueDto?>(null) }
+    var showPrivacyPolicy by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     val deleteSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    if (showPrivacyPolicy) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyPolicy = false },
+            title = { Text(stringResource(R.string.profile_privacy_policy)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.profile_privacy_policy_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyPolicy = false }) {
+                    Text(stringResource(R.string.btn_close))
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!effectiveBusy) showDeleteAccountDialog = false },
+            title = { Text(stringResource(R.string.profile_delete_account_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.profile_delete_account_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (viewModel != null) {
+                            viewModel.deleteAccount {
+                                showDeleteAccountDialog = false
+                            }
+                        } else {
+                            showDeleteAccountDialog = false
+                            onSignOut()
+                        }
+                    },
+                    enabled = !effectiveBusy,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.profile_delete_account), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteAccountDialog = false },
+                    enabled = !effectiveBusy
+                ) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
+    }
 
     if (issueToDelete != null) {
         val target = issueToDelete!!
@@ -174,6 +257,8 @@ fun ProfileScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 24.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -197,13 +282,13 @@ fun ProfileScreen(
                     }
                     Column {
                         Text(
-                            text = "Delete Post?",
+                            text = stringResource(R.string.profile_delete_post_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Ticket: ${target.ticketCode}",
+                            text = stringResource(R.string.profile_ticket_prefix, target.ticketCode),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -211,7 +296,7 @@ fun ProfileScreen(
                 }
 
                 Text(
-                    text = "Are you sure you want to permanently delete \"${target.title}\"? This action cannot be undone.",
+                    text = stringResource(R.string.profile_delete_post_body, target.title),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -226,7 +311,7 @@ fun ProfileScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Cancel", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.btn_cancel), fontWeight = FontWeight.SemiBold)
                     }
 
                     Button(
@@ -243,7 +328,7 @@ fun ProfileScreen(
                         enabled = !effectiveBusy,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Delete", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.btn_delete), fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -269,6 +354,9 @@ fun ProfileScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -292,13 +380,13 @@ fun ProfileScreen(
                     }
                     Column {
                         Text(
-                            text = "Edit Post",
+                            text = stringResource(R.string.profile_edit_post_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Ticket: ${target.ticketCode}",
+                            text = stringResource(R.string.profile_ticket_prefix, target.ticketCode),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
@@ -309,14 +397,14 @@ fun ProfileScreen(
                 OutlinedTextField(
                     value = editTitle,
                     onValueChange = { editTitle = it.take(100) },
-                    label = { Text("Title") },
+                    label = { Text(stringResource(R.string.profile_field_title)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = editCaption,
                     onValueChange = { editCaption = it.take(500) },
-                    label = { Text("Description") },
+                    label = { Text(stringResource(R.string.profile_field_description)) },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
@@ -324,7 +412,7 @@ fun ProfileScreen(
                 OutlinedTextField(
                     value = editLocation,
                     onValueChange = { editLocation = it.take(160) },
-                    label = { Text("Location") },
+                    label = { Text(stringResource(R.string.profile_field_location)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -339,7 +427,7 @@ fun ProfileScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Cancel", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.btn_cancel), fontWeight = FontWeight.SemiBold)
                     }
 
                     Button(
@@ -355,7 +443,7 @@ fun ProfileScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Save", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.btn_save), fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -366,23 +454,23 @@ fun ProfileScreen(
     var editingName by remember { mutableStateOf(false) }
     var editedName by remember(activeUser.displayName) { mutableStateOf(activeUser.displayName) }
     if (editingName) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { if (!effectiveBusy) editingName = false },
-            title = { Text("Your name") },
+            title = { Text(stringResource(R.string.profile_edit_name_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.OutlinedTextField(
+                    OutlinedTextField(
                         value = editedName,
                         onValueChange = { editedName = it.take(36) },
                         enabled = !effectiveBusy,
-                        label = { Text("Name") },
+                        label = { Text(stringResource(R.string.profile_field_name)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     val nameLength = editedName.trim().length
                     if (nameLength !in 2..36) {
                         Text(
-                            text = "Name must be between 2 and 36 characters",
+                            text = stringResource(R.string.profile_name_length_error),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -391,7 +479,7 @@ fun ProfileScreen(
                 }
             },
             confirmButton = {
-                androidx.compose.material3.TextButton(
+                TextButton(
                     onClick = {
                         val sanitizedName = editedName.trim()
                         if (viewModel != null) {
@@ -401,19 +489,19 @@ fun ProfileScreen(
                         }
                     },
                     enabled = !effectiveBusy && editedName.trim().length in 2..36
-                ) { Text("Save") }
+                ) { Text(stringResource(R.string.btn_save)) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(
+                TextButton(
                     onClick = { editingName = false },
                     enabled = !effectiveBusy
-                ) { Text("Cancel") }
+                ) { Text(stringResource(R.string.btn_cancel)) }
             }
         )
     }
 
     val reportedCount = userPostedIssues.size
-    val solvedCount = userPostedIssues.count { it.isResolved }
+    val solvedCount = remember(userPostedIssues) { userPostedIssues.count { it.isResolved } }
 
     Column(
         modifier = modifier
@@ -421,14 +509,47 @@ fun ProfileScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 20.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .align(Alignment.CenterStart)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.btn_back),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.tab_profile),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+        }
+
         // 1. Profile Picture in the Centre (Tap to change profile picture)
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(2.5.dp, Color(0xFF30363D)),
+            border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .size(92.dp)
                 .clip(CircleShape)
@@ -440,7 +561,7 @@ fun ProfileScreen(
         ) {
             IssuegramMediaImage(
                 mediaRef = avatarRef,
-                contentDescription = "Profile Picture",
+                contentDescription = stringResource(R.string.profile_picture_desc),
                 contentScale = ContentScale.Crop,
                 fallbackDrawableRes = R.drawable.avatar_placeholder,
                 modifier = Modifier.fillMaxSize()
@@ -470,18 +591,18 @@ fun ProfileScreen(
             if (isAdminEffective) {
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Admin Verified",
-                    tint = Color(0xFF1D9BF0),
+                    contentDescription = stringResource(R.string.admin_verified_desc),
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color(0xFF1D9BF0).copy(alpha = 0.15f),
-                    border = BorderStroke(1.dp, Color(0xFF1D9BF0).copy(alpha = 0.4f))
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                 ) {
                     Text(
-                        text = "ADMIN",
-                        color = Color(0xFF1D9BF0),
+                        text = stringResource(R.string.admin_badge),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 10.sp,
@@ -512,8 +633,11 @@ fun ProfileScreen(
         val userId = activeUser.id.takeIf { it.isNotBlank() && it != "user_me" }
         if (!userId.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
-            val clipboardManager = LocalClipboardManager.current
+            val clipboard = LocalClipboard.current
+            val scope = rememberCoroutineScope()
             val context = LocalContext.current
+            val uidClipLabel = stringResource(R.string.profile_uid_clip_label)
+            val uidCopiedMsg = stringResource(R.string.profile_uid_copied)
             val previewUid = if (userId.length > UID_PREVIEW_PREFIX_LEN + UID_PREVIEW_SUFFIX_LEN) {
                 "${userId.take(UID_PREVIEW_PREFIX_LEN)}...${userId.takeLast(UID_PREVIEW_SUFFIX_LEN)}"
             } else {
@@ -525,9 +649,11 @@ fun ProfileScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
                     .clickable {
-                        clipboardManager.setText(AnnotatedString(userId))
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(uidClipLabel, userId)))
+                        }
                         Toast
-                            .makeText(context, "User ID copied to clipboard", Toast.LENGTH_SHORT)
+                            .makeText(context, uidCopiedMsg, Toast.LENGTH_SHORT)
                             .show()
                     }
             ) {
@@ -537,14 +663,14 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "UID: $previewUid",
+                        text = stringResource(R.string.profile_uid_format, previewUid),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Medium
                     )
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "Copy UID",
+                        contentDescription = stringResource(R.string.profile_copy_uid_desc),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp)
                     )
@@ -556,44 +682,69 @@ fun ProfileScreen(
 
         if (effectiveBusy) androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
+        if (!effectiveErrorMessage.isNullOrBlank() && !editingName) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = effectiveErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (viewModel != null) {
+                        TextButton(onClick = { viewModel.clearError() }) {
+                            Text(stringResource(R.string.btn_dismiss), color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         if (isAdminEffective) {
-            // ADMIN VIEW: 4 status data buttons showing Open, Acknowledged, Assigned, Resolved
-            val openCount = remember(allIssues, vmAllIssues) {
+            // ADMIN VIEW: Single-pass status counts for Open, Acknowledged, Assigned, Resolved
+            val adminCounts = remember(allIssues, vmAllIssues) {
+                var open = 0
+                var acknowledged = 0
+                var assigned = 0
+                var resolved = 0
                 if (allIssues.isNotEmpty()) {
-                    allIssues.count { it.status.equals("OPEN", ignoreCase = true) }
-                } else {
-                    vmAllIssues.count { it.status == com.svce.issuegram.data.model.IssueStatus.Open }
-                }
-            }
-            val acknowledgedCount = remember(allIssues, vmAllIssues) {
-                if (allIssues.isNotEmpty()) {
-                    allIssues.count { it.status.equals("ACKNOWLEDGED", ignoreCase = true) }
-                } else {
-                    vmAllIssues.count { it.status == com.svce.issuegram.data.model.IssueStatus.Acknowledged }
-                }
-            }
-            val assignedCount = remember(allIssues, vmAllIssues) {
-                if (allIssues.isNotEmpty()) {
-                    allIssues.count {
-                        it.status.equals("ASSIGNED", ignoreCase = true) ||
-                            it.status.equals("IN_PROGRESS", ignoreCase = true)
+                    for (issue in allIssues) {
+                        when {
+                            issue.status.equals("OPEN", ignoreCase = true) -> open++
+                            issue.status.equals("ACKNOWLEDGED", ignoreCase = true) -> acknowledged++
+                            issue.status.equals("ASSIGNED", ignoreCase = true) ||
+                                issue.status.equals("IN_PROGRESS", ignoreCase = true) -> assigned++
+                            issue.status.equals("RESOLVED", ignoreCase = true) || issue.isResolved -> resolved++
+                        }
                     }
                 } else {
-                    vmAllIssues.count {
-                        it.status == com.svce.issuegram.data.model.IssueStatus.Assigned ||
-                            it.status == com.svce.issuegram.data.model.IssueStatus.InProgress
+                    for (issue in vmAllIssues) {
+                        when (issue.status) {
+                            com.svce.issuegram.data.model.IssueStatus.Open -> open++
+                            com.svce.issuegram.data.model.IssueStatus.Acknowledged -> acknowledged++
+                            com.svce.issuegram.data.model.IssueStatus.Assigned,
+                            com.svce.issuegram.data.model.IssueStatus.InProgress -> assigned++
+                            com.svce.issuegram.data.model.IssueStatus.Resolved -> resolved++
+                            com.svce.issuegram.data.model.IssueStatus.Reopened -> open++
+                        }
                     }
                 }
+                intArrayOf(open, acknowledged, assigned, resolved)
             }
-            val resolvedCount = remember(allIssues, vmAllIssues) {
-                if (allIssues.isNotEmpty()) {
-                    allIssues.count {
-                        it.status.equals("RESOLVED", ignoreCase = true) || it.isResolved
-                    }
-                } else {
-                    vmAllIssues.count { it.status == com.svce.issuegram.data.model.IssueStatus.Resolved }
-                }
-            }
+            val openCount = adminCounts[0]
+            val acknowledgedCount = adminCounts[1]
+            val assignedCount = adminCounts[2]
+            val resolvedCount = adminCounts[3]
 
             Column(
                 modifier = Modifier
@@ -611,16 +762,16 @@ fun ProfileScreen(
                         count = openCount,
                         label = stringResource(R.string.status_open),
                         icon = Icons.Outlined.ErrorOutline,
-                        iconTint = Color(0xFFEF5350),
-                        iconBg = Color(0xFFEF5350).copy(alpha = 0.15f)
+                        iconTint = MaterialTheme.colorScheme.onErrorContainer,
+                        iconBg = MaterialTheme.colorScheme.errorContainer
                     )
                     AdminStatusMetricCard(
                         modifier = Modifier.weight(1f),
                         count = acknowledgedCount,
                         label = stringResource(R.string.status_acknowledged),
                         icon = Icons.Outlined.Schedule,
-                        iconTint = Color(0xFFFFA726),
-                        iconBg = Color(0xFFFFA726).copy(alpha = 0.15f)
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        iconBg = MaterialTheme.colorScheme.tertiaryContainer
                     )
                 }
 
@@ -634,16 +785,16 @@ fun ProfileScreen(
                         count = assignedCount,
                         label = stringResource(R.string.status_assigned),
                         icon = Icons.Outlined.AssignmentTurnedIn,
-                        iconTint = Color(0xFF42A5F5),
-                        iconBg = Color(0xFF42A5F5).copy(alpha = 0.15f)
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        iconBg = MaterialTheme.colorScheme.secondaryContainer
                     )
                     AdminStatusMetricCard(
                         modifier = Modifier.weight(1f),
                         count = resolvedCount,
                         label = stringResource(R.string.status_resolved),
                         icon = Icons.Outlined.CheckCircle,
-                        iconTint = Color(0xFF66BB6A),
-                        iconBg = Color(0xFF66BB6A).copy(alpha = 0.15f)
+                        iconTint = Expressive.extendedColors.onPositiveContainer,
+                        iconBg = Expressive.extendedColors.positiveContainer
                     )
                 }
             }
@@ -679,13 +830,13 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .background(Color(0xFF0E3D4F), CircleShape),
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_report_alert),
-                                contentDescription = "Reported",
-                                tint = Color(0xFF67B7F7),
+                                contentDescription = stringResource(R.string.profile_reported_desc),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -693,13 +844,13 @@ fun ProfileScreen(
                         Column(
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text(
+                            DigitRoll(
                                 text = "$reportedCount",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
+                                    fontSize = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             )
                             Text(
                                 text = stringResource(R.string.profile_reported_count),
@@ -736,13 +887,13 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .background(Color(0xFF35254A), CircleShape),
+                                .background(Expressive.extendedColors.positiveContainer, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_check),
-                                contentDescription = "Solved",
-                                tint = Color(0xFFB39DDB),
+                                contentDescription = stringResource(R.string.profile_solved_desc),
+                                tint = Expressive.extendedColors.onPositiveContainer,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -750,13 +901,13 @@ fun ProfileScreen(
                         Column(
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text(
+                            DigitRoll(
                                 text = "$solvedCount",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
+                                    fontSize = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             )
                             Text(
                                 text = stringResource(R.string.profile_solved_count),
@@ -772,48 +923,30 @@ fun ProfileScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 4. List Items Section: All Posted Issues by User (Segmented Compact List)
+            // 4. List Items Section: All Posted Issues by User (Minimalist Segmented List)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = stringResource(R.string.profile_posted_issues_title),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
                     ),
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = "${userPostedIssues.size}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            if (userPostedIssues.isNotEmpty()) {
                 Text(
-                    text = stringResource(R.string.profile_swipe_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    text = "${userPostedIssues.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Segmented List Item Stack
             if (userPostedIssues.isEmpty()) {
@@ -822,17 +955,24 @@ fun ProfileScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 32.dp, horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(vertical = 28.dp, horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.profile_empty_posted),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        TextButton(onClick = onCreate) {
+                            Text(
+                                text = stringResource(R.string.profile_report_issue),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             } else {
@@ -865,7 +1005,9 @@ fun ProfileScreen(
                                 }
                             )
 
-                            val timestampLabel = com.svce.issuegram.domain.displayTime(issue.createdAt)
+                            val timestampLabel = remember(issue.createdAt) {
+                                com.svce.issuegram.domain.displayTime(issue.createdAt)
+                            }
                             val thumbRef = issue.mediaUrls.firstOrNull()
 
                             SwipeToDismissBox(
@@ -906,12 +1048,12 @@ fun ProfileScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Outlined.Edit,
-                                                        contentDescription = "Edit",
+                                                        contentDescription = stringResource(R.string.btn_edit),
                                                         tint = tint,
                                                         modifier = Modifier.size(20.dp)
                                                     )
                                                     Text(
-                                                        text = "Edit",
+                                                        text = stringResource(R.string.btn_edit),
                                                         color = tint,
                                                         fontWeight = FontWeight.Bold,
                                                         style = MaterialTheme.typography.labelLarge
@@ -924,14 +1066,14 @@ fun ProfileScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Text(
-                                                        text = "Delete",
+                                                        text = stringResource(R.string.btn_delete),
                                                         color = tint,
                                                         fontWeight = FontWeight.Bold,
                                                         style = MaterialTheme.typography.labelLarge
                                                     )
                                                     Icon(
                                                         imageVector = Icons.Outlined.Delete,
-                                                        contentDescription = "Delete",
+                                                        contentDescription = stringResource(R.string.btn_delete),
                                                         tint = tint,
                                                         modifier = Modifier.size(20.dp)
                                                     )
@@ -941,7 +1083,9 @@ fun ProfileScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.clip(itemShape)
+                                modifier = Modifier
+                                    .expressiveEntrance(index)
+                                    .clip(itemShape)
                             ) {
                                 Card(
                                     onClick = { onOpenIssue(issue) },
@@ -955,15 +1099,17 @@ fun ProfileScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         // Issue Image Thumbnail
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = RoundedCornerShape(12.dp),
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            modifier = Modifier.size(46.dp)
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(12.dp))
                                         ) {
                                             IssuegramMediaImage(
                                                 mediaRef = thumbRef,
@@ -974,30 +1120,39 @@ fun ProfileScreen(
                                             )
                                         }
 
-                                        // Middle Info: ID + Title, Location & Timestamp
+                                        // Spacious 3-line info stack: Title, Location, Quiet Status + ID + Time
+                                        val statusColor = if (issue.isResolved) {
+                                            Expressive.extendedColors.positive
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                        val statusLabel = stringResource(profileIssueStatusLabelRes(issue.status, issue.isResolved))
+                                        val metaLine = remember(statusLabel, issue.ticketCode, timestampLabel) {
+                                            listOf(statusLabel, issue.ticketCode, timestampLabel)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" · ")
+                                        }
+
                                         Column(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
+                                            Text(
+                                                text = issue.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 14.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            if (issue.locationName.isNotBlank()) {
                                                 Text(
-                                                    text = issue.ticketCode,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 11.sp
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                Text(
-                                                    text = issue.title,
-                                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 13.sp
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    text = issue.locationName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1005,57 +1160,69 @@ fun ProfileScreen(
 
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_map_pin),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                                    modifier = Modifier.size(11.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(statusColor, CircleShape)
                                                 )
                                                 Text(
-                                                    text = listOf(issue.locationName, timestampLabel).filter {
-                                                        it.isNotBlank()
-                                                    }.joinToString(" • "),
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    text = metaLine,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
 
-                                        // Status Badge on Right
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (issue.isResolved) {
-                                                Color(
-                                                    0xFF4CAF50
-                                                ).copy(alpha = 0.15f)
-                                            } else {
-                                                Color(0xFFFFA726).copy(alpha = 0.15f)
-                                            }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        // Clean trailing menu trigger for Edit / Delete
+                                        var menuExpanded by remember(issue.ticketCode) { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(
+                                                onClick = { menuExpanded = true },
+                                                modifier = Modifier.size(40.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .background(
-                                                            color = if (issue.isResolved) Color(0xFF4CAF50) else Color(0xFFFFA726),
-                                                            shape = CircleShape
-                                                        )
+                                                Icon(
+                                                    imageVector = Icons.Outlined.MoreVert,
+                                                    contentDescription = stringResource(R.string.profile_post_actions),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                    modifier = Modifier.size(18.dp)
                                                 )
-                                                Text(
-                                                    text = issue.status.replace('_', ' '),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp
-                                                    ),
-                                                    color = if (issue.isResolved) Color(0xFF4CAF50) else Color(0xFFFFA726)
+                                            }
+                                            DropdownMenu(
+                                                expanded = menuExpanded,
+                                                onDismissRequest = { menuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.btn_edit)) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Outlined.Edit, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        issueToEdit = issue
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            stringResource(R.string.btn_delete),
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Outlined.Delete,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        issueToDelete = issue
+                                                    }
                                                 )
                                             }
                                         }
@@ -1081,7 +1248,7 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Moderation Queue",
+                    text = stringResource(R.string.profile_moderation_queue),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
@@ -1093,7 +1260,7 @@ fun ProfileScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Text(
-                        text = "${pendingFlags.size} pending",
+                        text = stringResource(R.string.profile_moderation_pending_count, pendingFlags.size),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp
@@ -1106,7 +1273,7 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(6.dp))
             if (pendingFlags.isEmpty()) {
                 Text(
-                    text = "No pending community flags.",
+                    text = stringResource(R.string.profile_moderation_empty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(8.dp)
@@ -1137,7 +1304,7 @@ fun ProfileScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Issue #${flag.issueId} • ${flag.reason}",
+                                        text = stringResource(R.string.profile_moderation_item_title, flag.issueId, flag.reason),
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -1151,15 +1318,15 @@ fun ProfileScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    androidx.compose.material3.TextButton(
+                                    TextButton(
                                         onClick = { onReviewFlag(flag.id, "REVIEWED_KEPT") }
-                                    ) { Text("Keep Post") }
-                                    androidx.compose.material3.TextButton(
+                                    ) { Text(stringResource(R.string.profile_moderation_keep)) }
+                                    TextButton(
                                         onClick = { onReviewFlag(flag.id, "REVIEWED_ACTIONED") }
-                                    ) { Text("Actioned") }
-                                    androidx.compose.material3.TextButton(
+                                    ) { Text(stringResource(R.string.profile_moderation_actioned)) }
+                                    TextButton(
                                         onClick = { onReviewFlag(flag.id, "DISMISSED") }
-                                    ) { Text("Dismiss") }
+                                    ) { Text(stringResource(R.string.btn_dismiss)) }
                                 }
                             }
                         }
@@ -1168,30 +1335,110 @@ fun ProfileScreen(
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
-        androidx.compose.material3.OutlinedButton(
-            onClick = {
-                if (viewModel != null) {
-                    viewModel.signOut()
-                } else {
-                    onSignOut()
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.error
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+
+        // Clean grouped account actions container
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                ProfileActionRow(
+                    icon = Icons.Outlined.Policy,
+                    label = stringResource(R.string.profile_privacy_policy),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    showChevron = true,
+                    enabled = !effectiveBusy,
+                    onClick = { showPrivacyPolicy = true }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                ProfileActionRow(
+                    icon = Icons.AutoMirrored.Outlined.Logout,
+                    label = stringResource(R.string.profile_sign_out),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    showChevron = false,
+                    enabled = !effectiveBusy,
+                    onClick = {
+                        if (viewModel != null) {
+                            viewModel.signOut()
+                        } else {
+                            onSignOut()
+                        }
+                    }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+                ProfileActionRow(
+                    icon = Icons.Outlined.Delete,
+                    label = stringResource(R.string.profile_delete_account),
+                    tint = MaterialTheme.colorScheme.error,
+                    showChevron = false,
+                    enabled = !effectiveBusy,
+                    onClick = { showDeleteAccountDialog = true }
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(bottomBarPadding + 24.dp))
+    }
+}
+
+private fun profileIssueStatusLabelRes(rawStatus: String, isResolved: Boolean): Int {
+    if (isResolved) return R.string.status_resolved
+    return when (rawStatus.trim().uppercase(java.util.Locale.US)) {
+        "RESOLVED" -> R.string.status_resolved
+        "ACKNOWLEDGED" -> R.string.status_acknowledged
+        "ASSIGNED" -> R.string.status_assigned
+        "IN_PROGRESS", "INPROGRESS" -> R.string.status_in_progress
+        "REOPENED" -> R.string.status_reopened
+        else -> R.string.status_open
+    }
+}
+
+@Composable
+private fun ProfileActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    showChevron: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint.copy(alpha = if (enabled) 0.85f else 0.4f),
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = tint.copy(alpha = if (enabled) 1f else 0.4f),
+            modifier = Modifier.weight(1f)
+        )
+        if (showChevron) {
             Icon(
-                painter = painterResource(R.drawable.ic_user),
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.profile_sign_out), fontWeight = FontWeight.SemiBold)
         }
-        Spacer(modifier = Modifier.height(96.dp))
     }
 }
 
@@ -1236,13 +1483,13 @@ private fun AdminStatusMetricCard(
             Column(
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(
+                DigitRoll(
                     text = "$count",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
+                        fontSize = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 )
                 Text(
                     text = label,

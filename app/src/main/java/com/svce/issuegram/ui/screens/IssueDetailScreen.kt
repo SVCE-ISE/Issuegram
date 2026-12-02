@@ -6,17 +6,14 @@
 
 package com.svce.issuegram.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,41 +21,51 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -69,7 +76,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -85,20 +91,29 @@ import com.google.maps.android.compose.rememberCameraPositionState
 import com.google.maps.android.compose.rememberUpdatedMarkerState
 import com.svce.issuegram.R
 import com.svce.issuegram.data.TimelineEvent
+import com.svce.issuegram.data.model.IssueReply
 import com.svce.issuegram.data.timeline
 import com.svce.issuegram.domain.formatLocationAddress
 import com.svce.issuegram.domain.resolveReporterDisplayName
 import com.svce.issuegram.ui.components.Eyebrow
+import com.svce.issuegram.ui.components.StatusBarProtection
 import com.svce.issuegram.ui.components.badgeTone
 import com.svce.issuegram.ui.components.shareIssue
+import com.svce.issuegram.ui.motion.ExpressiveHaptic
+import com.svce.issuegram.ui.motion.PulsingDot
+import com.svce.issuegram.ui.motion.expressiveEntrance
+import com.svce.issuegram.ui.motion.rememberHaptics
+import com.svce.issuegram.ui.motion.rememberReducedMotion
+import com.svce.issuegram.ui.motion.statePulse
 import com.svce.issuegram.ui.theme.ExpressiveTextStyles
 import com.svce.issuegram.ui.theme.Spacing
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.absoluteValue
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 private val EventDateFormatter = DateTimeFormatter
     .ofPattern("MMM d, yyyy", Locale.getDefault())
@@ -129,10 +144,9 @@ fun IssueDetailScreen(
     ticketId: String,
     onBack: () -> Unit,
     viewModel: IssueDetailViewModel? = null,
+    showBackButton: Boolean = true,
     onOpenFullMap: ((LatLng) -> Unit)? = null
 ) {
-    BackHandler { onBack() }
-
     LaunchedEffect(ticketId) {
         viewModel?.loadIssue(ticketId)
     }
@@ -147,23 +161,69 @@ fun IssueDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
-            contentAlignment = Alignment.Center
+                .background(MaterialTheme.colorScheme.surface)
         ) {
-            if (uiState?.isLoading == true) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            } else {
-                Text(
-                    text = "Issue not found",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (showBackButton) {
+                Surface(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = Spacing.space4, vertical = Spacing.space2)
+                        .size(48.dp)
+                        .align(Alignment.TopStart)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.btn_back),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (uiState?.isLoading == true) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Text(
+                        text = stringResource(R.string.detail_issue_not_found),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
         return
     }
 
     val detailScrollState = rememberScrollState()
+    val timelineEvents = remember(issue) { issue.timeline() }
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color.Transparent,
+                Color.Black.copy(alpha = 0.35f),
+                Color.Black.copy(alpha = 0.85f)
+            )
+        )
+    }
+    val mapUiSettings = remember {
+        MapUiSettings(
+            zoomControlsEnabled = false,
+            scrollGesturesEnabled = false,
+            zoomGesturesEnabled = false,
+            rotationGesturesEnabled = false,
+            tiltGesturesEnabled = false,
+            mapToolbarEnabled = false,
+            myLocationButtonEnabled = false
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -174,14 +234,24 @@ fun IssueDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(detailScrollState)
         ) {
-            // PHOTO CONTAINER: Edge-to-edge behind status bar, 440dp height
+            // PHOTO CONTAINER: Edge-to-edge behind status bar, 440dp height with subtle scroll parallax
+            val reducedMotion = rememberReducedMotion()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(440.dp)
+                    .clip(RoundedCornerShape(0.dp))
             ) {
+                val parallaxModifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (!reducedMotion) {
+                            translationY = detailScrollState.value * 0.28f
+                        }
+                    }
                 if (!issue.photoUri.isNullOrBlank()) {
                     val photoRequest = remember(context, issue.photoUri) {
                         ImageRequest.Builder(context)
@@ -192,7 +262,7 @@ fun IssueDetailScreen(
                     AsyncImage(
                         model = photoRequest,
                         contentDescription = issue.title,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = parallaxModifier,
                         contentScale = ContentScale.Crop,
                         placeholder = painterResource(R.drawable.image_placeholder),
                         error = painterResource(R.drawable.image_placeholder)
@@ -201,9 +271,91 @@ fun IssueDetailScreen(
                     Image(
                         painter = painterResource(R.drawable.image_placeholder),
                         contentDescription = issue.title,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = parallaxModifier,
                         contentScale = ContentScale.Crop
                     )
+                }
+
+                // Top bar attached to the photo header so it scrolls along with the screen
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = Spacing.space4, vertical = Spacing.space2)
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showBackButton) {
+                        Surface(
+                            onClick = onBack,
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.btn_back),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.size(48.dp))
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isLiked = uiState?.isLiked ?: false
+                        val haptic = rememberHaptics()
+                        val likeIconTint by animateColorAsState(
+                            targetValue = if (isLiked) MaterialTheme.colorScheme.primary else Color.White,
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "detailLikeTint"
+                        )
+                        Surface(
+                            onClick = {
+                                haptic(if (isLiked) ExpressiveHaptic.Tick else ExpressiveHaptic.Confirm)
+                                viewModel?.toggleLike(issue.ticketId)
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .statePulse(isLiked, squash = 0.82f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    contentDescription = stringResource(
+                                        if (isLiked) R.string.detail_btn_unlike else R.string.detail_btn_like
+                                    ),
+                                    tint = likeIconTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { shareIssue(context, issue.ticketId, issue.title) },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = stringResource(R.string.detail_share),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Bottom gradient scrim for title landing on photo
@@ -212,15 +364,7 @@ fun IssueDetailScreen(
                         .fillMaxWidth()
                         .height(200.dp)
                         .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.35f),
-                                    Color.Black.copy(alpha = 0.85f)
-                                )
-                            )
-                        )
+                        .background(scrimBrush)
                 )
 
                 // Title lands directly on the photo
@@ -272,19 +416,39 @@ fun IssueDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(Spacing.space3)
                     ) {
                         Eyebrow(stringResource(R.string.detail_status_eyebrow))
-                        Timeline(events = issue.timeline(), currentStatus = issue.status)
+                        Timeline(events = timelineEvents, currentStatus = issue.status)
+                        if (isAdmin) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            )
+                            AdminStatusAdvanceSection(
+                                currentStatus = issue.status,
+                                isUpdating = uiState?.isUpdatingStatus == true,
+                                errorMessage = uiState?.statusError,
+                                onAdvance = { newStatus ->
+                                    viewModel?.updateStatus(issue.ticketId, newStatus)
+                                }
+                            )
+                        }
                     }
                 }
 
-                // Admin Status Action Tab Bar (Exact Kimon Segmented Capsule UI) placed below timeline box
-                if (isAdmin) {
-                    AdminStatusTabBar(
-                        currentStatus = issue.status,
-                        onStatusSelected = { newStatus ->
-                            viewModel?.updateStatus(issue.ticketId, newStatus)
-                        }
-                    )
-                }
+                // Real-time public compact chat thread between admins and the reporting user
+                val isReporter = issue.isMine ||
+                    (currentUser != null && currentUser!!.id.isNotBlank() && issue.reporterId == currentUser!!.id)
+                IssueRepliesSection(
+                    replies = uiState?.replies.orEmpty(),
+                    currentUserId = currentUser?.id,
+                    isAdmin = isAdmin,
+                    isReporter = isReporter,
+                    isSending = uiState?.isSendingReply == true,
+                    errorMessage = uiState?.replyError,
+                    onClearError = { viewModel?.clearReplyError() },
+                    onSendReply = { text, onSent ->
+                        viewModel?.sendReply(issue.ticketId, text, onSent)
+                    }
+                )
 
                 // Location Map Preview (strict 16:9 aspect ratio preview with live GoogleMap)
                 val issueLocation = remember(issue.latitude, issue.longitude) {
@@ -308,15 +472,7 @@ fun IssueDetailScreen(
                         GoogleMap(
                             modifier = Modifier.fillMaxSize(),
                             cameraPositionState = cameraPositionState,
-                            uiSettings = MapUiSettings(
-                                zoomControlsEnabled = false,
-                                scrollGesturesEnabled = false,
-                                zoomGesturesEnabled = false,
-                                rotationGesturesEnabled = false,
-                                tiltGesturesEnabled = false,
-                                mapToolbarEnabled = false,
-                                myLocationButtonEnabled = false
-                            )
+                            uiSettings = mapUiSettings
                         ) {
                             Marker(
                                 state = rememberUpdatedMarkerState(position = issueLocation),
@@ -356,7 +512,7 @@ fun IssueDetailScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.LocationOn,
-                                contentDescription = "Location",
+                                contentDescription = stringResource(R.string.detail_location_desc),
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -410,16 +566,28 @@ fun IssueDetailScreen(
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_user),
-                                contentDescription = "Reported by",
+                                contentDescription = stringResource(R.string.detail_reported_by_desc),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
-                            val reporterName = resolveReporterDisplayName(
-                                authorName = issue.authorName,
-                                authorUsername = issue.authorUsername,
-                                authorId = issue.authorId,
-                                currentFirebaseUser = com.google.firebase.Firebase.auth.currentUser
-                            )
+                            val resolvedAuthorId = issue.authorId ?: issue.reporterId.takeIf { it.isNotBlank() }
+                            val remoteResolvedName = uiState?.resolvedReporterName
+                            val reporterName = remember(
+                                remoteResolvedName,
+                                issue.authorName,
+                                issue.authorUsername,
+                                resolvedAuthorId,
+                                currentUser?.id,
+                                currentUser?.displayName
+                            ) {
+                                remoteResolvedName?.takeIf { it.isNotBlank() }
+                                    ?: resolveReporterDisplayName(
+                                        authorName = issue.authorName,
+                                        authorUsername = issue.authorUsername,
+                                        authorId = resolvedAuthorId,
+                                        currentFirebaseUser = Firebase.auth.currentUser
+                                    )
+                            }
                             Text(
                                 text = reporterName,
                                 style = MaterialTheme.typography.labelLarge,
@@ -442,7 +610,7 @@ fun IssueDetailScreen(
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_calendar_check),
-                                contentDescription = "Date",
+                                contentDescription = stringResource(R.string.detail_date_desc),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -460,76 +628,21 @@ fun IssueDetailScreen(
             }
         }
 
-        // PINNED TOP BAR: Back button and Actions (Like & Share) stay fixed at the top while scrolling
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = Spacing.space4, vertical = Spacing.space2)
-                .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                onClick = onBack,
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.55f),
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val isLiked = uiState?.isLiked ?: false
-                Surface(
-                    onClick = { viewModel?.toggleLike(issue.ticketId) },
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                            contentDescription = stringResource(if (isLiked) R.string.detail_btn_unlike else R.string.detail_btn_like),
-                            tint = if (isLiked) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { shareIssue(context, issue.ticketId, issue.title) },
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = "Share",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
+        StatusBarProtection(
+            color = Color.Black,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 
 @Composable
 private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issuegram.data.model.IssueStatus) {
-    val activeIndex = events.indexOfFirst { it.status == currentStatus }.takeIf { it >= 0 } ?: (events.size - 1)
+    val activeIndex = remember(events, currentStatus) {
+        when (currentStatus) {
+            com.svce.issuegram.data.model.IssueStatus.Reopened -> 1.coerceAtMost(events.lastIndex.coerceAtLeast(0))
+            else -> events.indexOfFirst { it.status == currentStatus }.takeIf { it >= 0 } ?: (events.size - 1)
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         events.forEachIndexed { index, event ->
             val tone = event.status.badgeTone()
@@ -545,34 +658,46 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.width(24.dp)
                 ) {
+                    val dotBg by animateColorAsState(
+                        targetValue = if (isFuture) MaterialTheme.colorScheme.surfaceContainerHighest else tone.container,
+                        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                        label = "timelineDotBg"
+                    )
+                    val dotTint by animateColorAsState(
+                        targetValue = if (isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else tone.content,
+                        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                        label = "timelineDotTint"
+                    )
                     Box(
                         modifier = Modifier
                             .size(24.dp)
+                            .statePulse(isCurrent, squash = 0.85f)
                             .clip(CircleShape)
-                            .background(
-                                if (isFuture) MaterialTheme.colorScheme.surfaceContainerHighest else tone.container
-                            ),
+                            .background(dotBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = tone.icon,
                             contentDescription = null,
-                            tint = if (isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else tone.content,
+                            tint = dotTint,
                             modifier = Modifier.size(13.dp)
                         )
                     }
                     if (index != events.lastIndex) {
+                        val lineColor by animateColorAsState(
+                            targetValue = if (index < activeIndex) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            },
+                            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                            label = "timelineLineColor"
+                        )
                         Box(
                             modifier = Modifier
                                 .width(1.5.dp)
                                 .height(16.dp)
-                                .background(
-                                    if (index < activeIndex) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                    }
-                                )
+                                .background(lineColor)
                         )
                     }
                 }
@@ -587,39 +712,27 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Status Pill Chip (compact)
-                    Surface(
-                        shape = CircleShape,
-                        color = when {
-                            isCurrent -> Color(0xFFBDEEEA)
-                            isPast -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            else -> MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        contentColor = when {
-                            isCurrent -> Color(0xFF00201F)
-                            isPast -> MaterialTheme.colorScheme.onSurface
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        }
+                    // Quiet status label; the current step gets a pulsing dot
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (isCurrent) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF00796B))
-                                )
-                            }
-                            Text(
-                                text = stringResource(event.status.labelRes),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium
+                        if (isCurrent) {
+                            PulsingDot(
+                                color = MaterialTheme.colorScheme.primary,
+                                size = 6.dp
                             )
                         }
+                        Text(
+                            text = stringResource(event.status.labelRes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isFuture) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
                     }
 
                     // Timestamp
@@ -634,108 +747,544 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
     }
 }
 
-private val ADMIN_STATUS_OPTIONS = listOf(
-    com.svce.issuegram.data.model.IssueStatus.Open,
-    com.svce.issuegram.data.model.IssueStatus.Acknowledged,
-    com.svce.issuegram.data.model.IssueStatus.Assigned,
-    com.svce.issuegram.data.model.IssueStatus.InProgress,
-    com.svce.issuegram.data.model.IssueStatus.Resolved
-)
+private const val TOTAL_STATUS_STEPS = 5
+private const val CHAT_GROUP_WINDOW_SECONDS = 300L
+private const val CHAT_INITIAL_VISIBLE = 30
 
 @Composable
-private fun AdminStatusTabBar(
+private fun AdminStatusAdvanceSection(
     currentStatus: com.svce.issuegram.data.model.IssueStatus,
-    onStatusSelected: (com.svce.issuegram.data.model.IssueStatus) -> Unit,
+    isUpdating: Boolean,
+    errorMessage: String?,
+    onAdvance: (com.svce.issuegram.data.model.IssueStatus) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val selectedIndex = remember(currentStatus) {
-        val idx = ADMIN_STATUS_OPTIONS.indexOf(currentStatus)
-        if (idx >= 0) {
-            idx
-        } else {
-            0
-        }
-    }
+    val nextStatus = remember(currentStatus) { currentStatus.nextLinearStatus() }
+    val currentStep = currentStatus.timelineIndex.coerceIn(0, TOTAL_STATUS_STEPS - 1) + 1
 
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(
-            dampingRatio = 0.85f,
-            stiffness = 380f
-        ),
-        label = "admin_tab_spring"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        ),
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val tabCount = ADMIN_STATUS_OPTIONS.size
-            val tabWidth = maxWidth / tabCount
-
-            // 1. Continuous Floating Indicator Pill with Spring Physics (Exact Kimon UI)
-            Box(
-                modifier = Modifier
-                    .offset {
-                        val xOffsetPx = (tabWidth.toPx() * animatedIndex).roundToInt()
-                        IntOffset(x = xOffsetPx, y = 0)
-                    }
-                    .width(tabWidth)
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+            Text(
+                text = stringResource(R.string.detail_status_update_title),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
+            Text(
+                text = stringResource(R.string.detail_status_step_format, currentStep, TOTAL_STATUS_STEPS),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
-            // 2. Interactive Label Layer with Interpolated Color States (Exact Kimon UI)
-            Row(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            repeat(TOTAL_STATUS_STEPS) { index ->
+                val barColor by animateColorAsState(
+                    targetValue = if (index < currentStep) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    },
+                    animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                    label = "statusStepBar$index"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(barColor)
+                )
+            }
+        }
+
+        if (nextStatus != null) {
+            Button(
+                onClick = { onAdvance(nextStatus) },
+                enabled = !isUpdating,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp),
+                    .height(52.dp)
+            ) {
+                if (isUpdating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.detail_status_updating),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.detail_status_advance_action, stringResource(nextStatus.labelRes)),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = stringResource(R.string.detail_status_locked_resolved),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
+private data class ChatMessageItem(
+    val reply: IssueReply,
+    val isMine: Boolean,
+    val showSender: Boolean,
+    val isGroupEnd: Boolean,
+    val dayStart: LocalDate?
+)
+
+private fun buildChatItems(
+    replies: List<IssueReply>,
+    isMine: (IssueReply) -> Boolean
+): List<ChatMessageItem> {
+    val zone = ZoneId.systemDefault()
+    val sorted = replies.sortedBy { it.createdAt }
+
+    fun sameGroup(a: IssueReply, b: IssueReply): Boolean = isMine(a) == isMine(b) &&
+        a.senderId == b.senderId &&
+        a.isAdmin == b.isAdmin &&
+        abs(Duration.between(a.createdAt, b.createdAt).seconds) <= CHAT_GROUP_WINDOW_SECONDS
+
+    return sorted.mapIndexed { index, reply ->
+        val prev = sorted.getOrNull(index - 1)
+        val next = sorted.getOrNull(index + 1)
+        val day = reply.createdAt.atZone(zone).toLocalDate()
+        val startsNewDay = prev == null || prev.createdAt.atZone(zone).toLocalDate() != day
+        val joinsPrev = prev != null && !startsNewDay && sameGroup(prev, reply)
+        val joinsNext = next != null &&
+            next.createdAt.atZone(zone).toLocalDate() == day &&
+            sameGroup(reply, next)
+        ChatMessageItem(
+            reply = reply,
+            isMine = isMine(reply),
+            showSender = !joinsPrev,
+            isGroupEnd = !joinsNext,
+            dayStart = if (startsNewDay) day else null
+        )
+    }
+}
+
+private val ChatTimeFormatter = DateTimeFormatter
+    .ofPattern("h:mm a", Locale.getDefault())
+    .withZone(ZoneId.systemDefault())
+
+private val ChatDayFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+
+@Composable
+private fun IssueRepliesSection(
+    replies: List<IssueReply>,
+    currentUserId: String?,
+    isAdmin: Boolean,
+    isReporter: Boolean,
+    isSending: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onSendReply: (String, () -> Unit) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val canReply = isAdmin || isReporter
+    var draftMessage by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+
+    // Chat perspective: the admin side sits on the right for admins, the reporter side on the right otherwise,
+    // so an admin/reporter conversation always reads like a two-sided chat.
+    val items = remember(replies, isAdmin) {
+        buildChatItems(replies) { reply -> if (isAdmin) reply.isAdmin else !reply.isAdmin }
+    }
+    val hiddenCount = (items.size - CHAT_INITIAL_VISIBLE).coerceAtLeast(0)
+    val visibleItems = if (showAll || hiddenCount == 0) items else items.takeLast(CHAT_INITIAL_VISIBLE)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec())
+                .padding(Spacing.space4),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ADMIN_STATUS_OPTIONS.forEachIndexed { index, status ->
-                    val distance = (animatedIndex - index).absoluteValue.coerceIn(0f, 1f)
-                    val textColor = lerp(
-                        MaterialTheme.colorScheme.onPrimaryContainer,
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                        distance
-                    )
-                    val fontWeight = if (distance < 0.5f) FontWeight.Bold else FontWeight.Medium
+                Eyebrow(stringResource(R.string.detail_replies_eyebrow))
+                Text(
+                    text = if (replies.isNotEmpty()) {
+                        stringResource(R.string.detail_replies_public_count, replies.size)
+                    } else {
+                        stringResource(R.string.detail_replies_public_badge)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            }
 
+            // Chat canvas
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (items.isEmpty()) {
+                    val emptyPrompt = when {
+                        isAdmin -> stringResource(R.string.detail_replies_empty_admin)
+                        isReporter -> stringResource(R.string.detail_replies_empty_reporter)
+                        else -> stringResource(R.string.detail_replies_empty_public)
+                    }
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                onStatusSelected(status)
-                            },
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = stringResource(status.labelRes),
-                            fontWeight = fontWeight,
-                            fontSize = 11.sp,
-                            letterSpacing = (-0.3).sp,
-                            color = textColor,
-                            maxLines = 1,
-                            softWrap = false
+                            text = emptyPrompt,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                    ) {
+                        if (hiddenCount > 0 && !showAll) {
+                            TextButton(
+                                onClick = { showAll = true },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.detail_chat_show_earlier, hiddenCount),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                        visibleItems.forEach { item ->
+                            key(item.reply.id) {
+                                item.dayStart?.let { ChatDaySeparator(it) }
+                                ChatMessageRow(
+                                    item = item,
+                                    currentUserId = currentUserId,
+                                    modifier = Modifier.padding(top = if (item.showSender) 10.dp else 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            if (canReply) {
+                ChatComposer(
+                    placeholder = stringResource(
+                        if (isAdmin) {
+                            R.string.detail_replies_input_admin_placeholder
+                        } else {
+                            R.string.detail_replies_input_reporter_placeholder
+                        }
+                    ),
+                    draft = draftMessage,
+                    isSending = isSending,
+                    onDraftChange = {
+                        if (it.length <= IssueDetailViewModel.MAX_REPLY_LENGTH) {
+                            draftMessage = it
+                            if (!errorMessage.isNullOrBlank()) onClearError()
+                        }
+                    },
+                    onSend = {
+                        val toSend = draftMessage.trim()
+                        if (toSend.isNotEmpty()) {
+                            onSendReply(toSend) { draftMessage = "" }
+                        }
+                    }
+                )
+            } else if (replies.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.detail_replies_readonly_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatDaySeparator(day: LocalDate) {
+    val today = remember { LocalDate.now() }
+    val label = when (day) {
+        today -> stringResource(R.string.detail_chat_today)
+        today.minusDays(1) -> stringResource(R.string.detail_chat_yesterday)
+        else -> ChatDayFormatter.format(day)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        )
+    }
+}
+
+@Composable
+private fun ChatAvatar(reply: IssueReply) {
+    val container = if (reply.isAdmin) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val content = if (reply.isAdmin) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val initial = remember(reply.senderName) {
+        reply.senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    }
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(container),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initial,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = content
+        )
+    }
+}
+
+@Composable
+private fun ChatMessageRow(
+    item: ChatMessageItem,
+    currentUserId: String?,
+    modifier: Modifier = Modifier
+) {
+    val reply = item.reply
+    val mine = item.isMine
+    val bubbleShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (!mine && item.isGroupEnd) 4.dp else 18.dp,
+        bottomEnd = if (mine && item.isGroupEnd) 4.dp else 18.dp
+    )
+    val containerColor = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+    val contentColor = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val isOwnMessage = currentUserId != null && reply.senderId == currentUserId
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .expressiveEntrance(),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        if (!mine) {
+            if (item.isGroupEnd) {
+                ChatAvatar(reply)
+            } else {
+                Spacer(Modifier.size(28.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(
+            modifier = Modifier.weight(1f, fill = false),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start
+        ) {
+            if (item.showSender) {
+                Row(
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (isOwnMessage) stringResource(R.string.detail_chat_you) else reply.senderName,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 160.dp)
+                    )
+                    if (reply.isAdmin) {
+                        Text(
+                            text = "· ${stringResource(R.string.detail_replies_role_admin_inline)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
+            }
+            Surface(
+                shape = bubbleShape,
+                color = containerColor,
+                modifier = Modifier.widthIn(max = 280.dp)
+            ) {
+                Text(
+                    text = reply.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColor,
+                    lineHeight = 20.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                )
+            }
+            if (item.isGroupEnd) {
+                Text(
+                    text = ChatTimeFormatter.format(reply.createdAt).lowercase(Locale.getDefault()),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatComposer(
+    placeholder: String,
+    draft: String,
+    isSending: Boolean,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit
+) {
+    val canSend = draft.isNotBlank() && !isSending
+    val sendBg by animateColorAsState(
+        targetValue = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "replySendBg"
+    )
+    val sendIconTint by animateColorAsState(
+        targetValue = if (canSend) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "replySendTint"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    enabled = !isSending,
+                    maxLines = 4,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(sendBg)
+                .clickable(enabled = canSend, onClick = onSend),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isSending) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowUpward,
+                    contentDescription = stringResource(R.string.detail_replies_send_desc),
+                    tint = sendIconTint,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,8 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.svce.issuegram.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,6 +51,9 @@ fun AdminManagementBottomSheet(
     var adminTargetUid by remember { mutableStateOf("") }
     val isBusy by viewModel.isBusy.collectAsState()
     val sheetContext = LocalContext.current
+    val failedText = stringResource(R.string.action_failed)
+    val demotedToastTemplate = stringResource(R.string.admin_demoted_toast, "%1\$s")
+    val promotedToastTemplate = stringResource(R.string.admin_promoted_toast, "%1\$s")
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -57,6 +64,8 @@ fun AdminManagementBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -72,12 +81,12 @@ fun AdminManagementBottomSheet(
                 )
                 Column {
                     Text(
-                        text = "Admin Management Panel",
+                        text = stringResource(R.string.admin_panel_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Promote or demote users by Firebase UID",
+                        text = stringResource(R.string.admin_panel_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -87,8 +96,8 @@ fun AdminManagementBottomSheet(
             OutlinedTextField(
                 value = adminTargetUid,
                 onValueChange = { adminTargetUid = it.trim() },
-                label = { Text("Target User UID") },
-                placeholder = { Text("Paste user UID here...") },
+                label = { Text(stringResource(R.string.admin_target_uid_label)) },
+                placeholder = { Text(stringResource(R.string.admin_target_uid_placeholder)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -102,11 +111,11 @@ fun AdminManagementBottomSheet(
                         val uid = adminTargetUid.trim()
                         viewModel.setAdminStatus(uid, isAdmin = false) { result ->
                             result.onSuccess {
-                                Toast.makeText(sheetContext, "Demoted UID $uid", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(sheetContext, String.format(demotedToastTemplate, uid), Toast.LENGTH_SHORT).show()
                                 adminTargetUid = ""
                                 onDismissRequest()
                             }.onFailure { err ->
-                                Toast.makeText(sheetContext, err.localizedMessage ?: "Failed", Toast.LENGTH_LONG).show()
+                                Toast.makeText(sheetContext, err.localizedMessage ?: failedText, Toast.LENGTH_LONG).show()
                             }
                         }
                     },
@@ -124,7 +133,7 @@ fun AdminManagementBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Demote", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.admin_demote), fontWeight = FontWeight.SemiBold)
                 }
 
                 Button(
@@ -132,11 +141,11 @@ fun AdminManagementBottomSheet(
                         val uid = adminTargetUid.trim()
                         viewModel.setAdminStatus(uid, isAdmin = true) { result ->
                             result.onSuccess {
-                                Toast.makeText(sheetContext, "Promoted UID $uid to Admin!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(sheetContext, String.format(promotedToastTemplate, uid), Toast.LENGTH_SHORT).show()
                                 adminTargetUid = ""
                                 onDismissRequest()
                             }.onFailure { err ->
-                                Toast.makeText(sheetContext, err.localizedMessage ?: "Failed", Toast.LENGTH_LONG).show()
+                                Toast.makeText(sheetContext, err.localizedMessage ?: failedText, Toast.LENGTH_LONG).show()
                             }
                         }
                     },
@@ -154,7 +163,7 @@ fun AdminManagementBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Promote", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.admin_promote), fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

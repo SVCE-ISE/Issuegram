@@ -3,9 +3,11 @@ package com.svce.issuegram.data.location
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -81,24 +83,49 @@ suspend fun currentDeviceLocation(context: Context): Location = withTimeout(20_0
     }
 }
 
+private fun Address.toReadableLine(): String? = getAddressLine(0)?.takeIf { it.isNotBlank() }
+    ?: listOfNotNull(thoroughfare, locality, adminArea)
+        .joinToString(", ")
+        .takeIf { it.isNotBlank() }
+
 /**
  * Resolves coordinates to a human-readable address. Returns null when no
  * address is available (offline, no Geocoder backend, or timeout), so callers
  * can fall back to displaying coordinates.
  */
 suspend fun reverseGeocode(context: Context, latitude: Double, longitude: Double): String? = withTimeoutOrNull(5_000) {
-    withContext(Dispatchers.IO) {
+    if (!Geocoder.isPresent()) return@withTimeoutOrNull null
+    val geocoder = Geocoder(context, Locale.getDefault())
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         runCatching {
-            if (!Geocoder.isPresent()) return@runCatching null
-            @Suppress("DEPRECATION")
-            val results = Geocoder(context, Locale.getDefault())
-                .getFromLocation(latitude, longitude, 1)
-            results?.firstOrNull()?.let { address ->
-                address.getAddressLine(0)?.takeIf { it.isNotBlank() }
-                    ?: listOfNotNull(address.thoroughfare, address.locality, address.adminArea)
-                        .joinToString(", ")
-                        .takeIf { it.isNotBlank() }
+            suspendCancellableCoroutine<String?> { continuation ->
+                geocoder.getFromLocation(
+                    latitude,
+                    longitude,
+                    1,
+                    object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) {
+                            if (continuation.isActive) {
+                                continuation.resume(addresses.firstOrNull()?.toReadableLine())
+                            }
+                        }
+
+                        override fun onError(errorMessage: String?) {
+                            if (continuation.isActive) {
+                                continuation.resume(null)
+                            }
+                        }
+                    }
+                )
             }
         }.getOrNull()
+    } else {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val results = geocoder.getFromLocation(latitude, longitude, 1)
+                results?.firstOrNull()?.toReadableLine()
+            }.getOrNull()
+        }
     }
 }

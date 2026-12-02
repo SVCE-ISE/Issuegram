@@ -27,6 +27,7 @@ import com.svce.issuegram.ui.theme.Spacing
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
+    val badgeShape = MaterialShapes.Sunny.toShape()
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(horizontal = Spacing.space8),
@@ -35,7 +36,7 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
             Box(
                 modifier = Modifier
                     .size(96.dp)
-                    .clip(MaterialShapes.Sunny.toShape())
+                    .clip(badgeShape)
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {

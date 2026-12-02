@@ -8,14 +8,14 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -32,9 +32,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -83,13 +85,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import coil.compose.AsyncImage
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
@@ -105,14 +114,30 @@ import com.svce.issuegram.data.location.currentDeviceLocation
 import com.svce.issuegram.data.location.reverseGeocode
 import com.svce.issuegram.data.model.IssueStatus
 import com.svce.issuegram.ui.components.StatusBadge
+import com.svce.issuegram.ui.motion.IconMotion
+import com.svce.issuegram.ui.motion.iconMotion
+import com.svce.issuegram.ui.motion.statePulse
 import com.svce.issuegram.ui.theme.ExpressiveTextStyles
 import com.svce.issuegram.ui.theme.GoogleSans
 import com.svce.issuegram.ui.theme.Spacing
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val REPORT_CATEGORIES = listOf(
+    "Pothole",
+    "Streetlight",
+    "Garbage",
+    "Water",
+    "Drainage",
+    "Road",
+    "Safety",
+    "Other"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,6 +146,9 @@ fun PixelCameraScreen(
     isPosting: Boolean = false,
     pickedLatitude: Double? = null,
     pickedLongitude: Double? = null,
+    pickedLocationRequestId: Int = 0,
+    onCaptureStageChanged: (Boolean) -> Unit = {},
+    onClearPickedLocation: () -> Unit = {},
     onRequestPickLocationOnMap: () -> Unit = {},
     bottomBarPadding: Dp = 0.dp,
     onPostIssue: (
@@ -132,8 +160,9 @@ fun PixelCameraScreen(
         latitude: Double,
         longitude: Double,
         capturedFile: File?,
-        pickedUri: Uri?
-    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> }
+        pickedUri: Uri?,
+        onPosted: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -145,7 +174,30 @@ fun PixelCameraScreen(
     var takingPhoto by remember { mutableStateOf(false) }
     var confirmingDraftDiscard by remember { mutableStateOf(false) }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var surfaceRequest by remember { mutableStateOf<SurfaceRequest?>(null) }
     var lensFacing by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
+    var canSwitchLens by remember { mutableStateOf(false) }
+
+    LaunchedEffect(context) {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            if (cameraMounted) {
+                runCatching {
+                    val provider = future.get()
+                    cameraProvider = provider
+                    val hasBack = runCatching { provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false)
+                    val hasFront = runCatching { provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false)
+                    canSwitchLens = hasBack && hasFront
+                    if (!hasBack && hasFront) {
+                        lensFacing = CameraSelector.DEFAULT_FRONT_CAMERA
+                    }
+                }.onFailure {
+                    cameraError = "The camera couldn't start. Try again or choose a photo."
+                }
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             cameraMounted = false
@@ -156,38 +208,41 @@ fun PixelCameraScreen(
     var isShutterTriggered by remember { mutableStateOf(false) }
     var isPhotoCaptured by rememberSaveable { mutableStateOf(restoredDraft.photoPath != null || restoredDraft.pickedUri != null) }
     var capturedPhotoPath by rememberSaveable { mutableStateOf(restoredDraft.photoPath) }
-    val capturedPhotoFile = capturedPhotoPath?.let(::File)
+    val capturedPhotoFile = remember(capturedPhotoPath) { capturedPhotoPath?.let(::File) }
     var pickedGalleryPath by rememberSaveable { mutableStateOf(restoredDraft.pickedUri) }
-    val pickedGalleryUri = pickedGalleryPath?.let(Uri::parse)
+    val pickedGalleryUri = remember(pickedGalleryPath) { pickedGalleryPath?.let(Uri::parse) }
 
     var latestGalleryUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(isPhotoCaptured, pickedGalleryPath, capturedPhotoPath) {
-        latestGalleryUri = runCatching {
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.DATE_ADDED
-            )
-            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
-            context.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                null,
-                null,
-                sortOrder
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                    val id = cursor.getLong(idColumn)
-                    ContentUris.withAppendedId(
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                        id
-                    )
-                } else {
-                    null
+        if (isPhotoCaptured) return@LaunchedEffect
+        latestGalleryUri = withContext(Dispatchers.IO) {
+            runCatching {
+                val projection = arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DATE_ADDED
+                )
+                val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                context.contentResolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    sortOrder
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                        val id = cursor.getLong(idColumn)
+                        ContentUris.withAppendedId(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        )
+                    } else {
+                        null
+                    }
                 }
-            }
-        }.getOrNull()
+            }.getOrNull()
+        }
     }
 
     val galleryThumbnailUri = pickedGalleryUri
@@ -231,13 +286,14 @@ fun PixelCameraScreen(
     var subLocationText by rememberSaveable { mutableStateOf(restoredDraft.detail) }
     var detectedLat by rememberSaveable { mutableStateOf(restoredDraft.latitude) }
     var detectedLon by rememberSaveable { mutableStateOf(restoredDraft.longitude) }
-    LaunchedEffect(pickedLatitude, pickedLongitude) {
+    val mapLocationLabel = stringResource(R.string.camera_location_chosen_on_map)
+    LaunchedEffect(pickedLatitude, pickedLongitude, pickedLocationRequestId) {
         if (pickedLatitude != null && pickedLongitude != null) {
             detectedLat = pickedLatitude
             detectedLon = pickedLongitude
             val coordinates = String.format(Locale.US, "%.5f, %.5f", pickedLatitude, pickedLongitude)
             currentLocationText = coordinates
-            subLocationText = "Location chosen on map"
+            subLocationText = mapLocationLabel
             currentLocationText = reverseGeocode(context, pickedLatitude, pickedLongitude) ?: coordinates
         }
     }
@@ -252,26 +308,33 @@ fun PixelCameraScreen(
         capturedPhotoPath,
         pickedGalleryPath
     ) {
-        if (capturedPhotoPath != null || pickedGalleryPath != null || issueTitle.isNotBlank() || issueText.isNotBlank()) {
-            draftStore.save(
-                ReportDraft(
-                    issueTitle,
-                    issueText,
-                    selectedCategory,
-                    currentLocationText,
-                    subLocationText,
-                    detectedLat,
-                    detectedLon,
-                    capturedPhotoPath,
-                    pickedGalleryPath
-                )
+        delay(350)
+        val hasDraft = capturedPhotoPath != null || pickedGalleryPath != null || issueTitle.isNotBlank() || issueText.isNotBlank()
+        val draftSnapshot = if (hasDraft) {
+            ReportDraft(
+                issueTitle,
+                issueText,
+                selectedCategory,
+                currentLocationText,
+                subLocationText,
+                detectedLat,
+                detectedLon,
+                capturedPhotoPath,
+                pickedGalleryPath
             )
         } else {
-            draftStore.clear()
+            null
+        }
+        withContext(Dispatchers.IO) {
+            if (draftSnapshot != null) {
+                draftStore.save(draftSnapshot)
+            } else {
+                draftStore.clear()
+            }
         }
     }
     fun resetCameraScreenState() {
-        capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }?.delete()
+        val fileToDelete = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
         capturedPhotoPath = null
         pickedGalleryPath = null
         issueTitle = ""
@@ -281,23 +344,48 @@ fun PixelCameraScreen(
         subLocationText = ""
         detectedLat = null
         detectedLon = null
-        draftStore.clear()
         isPhotoCaptured = false
+        onClearPickedLocation()
+        scope.launch(Dispatchers.IO) {
+            fileToDelete?.delete()
+            draftStore.clear()
+        }
     }
-    androidx.activity.compose.BackHandler(isPhotoCaptured && !isPosting) { isPhotoCaptured = false }
+    LaunchedEffect(isPhotoCaptured) {
+        onCaptureStageChanged(isPhotoCaptured)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onCaptureStageChanged(false)
+        }
+    }
+    val backNavState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backNavState,
+        isBackEnabled = isPhotoCaptured,
+        onBackCompleted = {
+            if (!isPosting) {
+                isPhotoCaptured = false
+            }
+        }
+    )
     LaunchedEffect(isPhotoCaptured) { if (isPhotoCaptured) cameraProvider?.unbindAll() }
     if (confirmingDraftDiscard) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmingDraftDiscard = false },
-            title = { Text("Discard this draft?", fontFamily = GoogleSans, fontWeight = FontWeight.Bold) },
-            text = { Text("Remove this report's saved photo, title, description and location from this device?", fontFamily = GoogleSans) },
+            title = { Text(stringResource(R.string.camera_discard_title), fontFamily = GoogleSans, fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.camera_discard_body), fontFamily = GoogleSans) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     resetCameraScreenState()
                     confirmingDraftDiscard = false
-                }) { Text("Discard draft", fontFamily = GoogleSans) }
+                }) { Text(stringResource(R.string.camera_discard_confirm), fontFamily = GoogleSans) }
             },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmingDraftDiscard = false }) { Text("Keep draft", fontFamily = GoogleSans) } }
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmingDraftDiscard = false }) {
+                    Text(stringResource(R.string.camera_discard_keep), fontFamily = GoogleSans)
+                }
+            }
         )
     }
     val imageCapture = remember {
@@ -319,15 +407,41 @@ fun PixelCameraScreen(
         }
     }
 
+    // Bind CameraX only when camera provider, lens, or capture state actually changes
+    LaunchedEffect(cameraProvider, lensFacing, lifecycleOwner, isPhotoCaptured, hasCameraPermission) {
+        val provider = cameraProvider ?: return@LaunchedEffect
+        if (!cameraMounted || isPhotoCaptured || !hasCameraPermission) {
+            surfaceRequest = null
+            provider.unbindAll()
+            return@LaunchedEffect
+        }
+        runCatching {
+            val activeSelector = when {
+                provider.hasCamera(lensFacing) -> lensFacing
+                provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                else -> error("No camera available on this device")
+            }
+            cameraError = null
+            provider.unbindAll()
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider { request -> surfaceRequest = request }
+            }
+            provider.bindToLifecycle(
+                lifecycleOwner,
+                activeSelector,
+                preview,
+                imageCapture
+            )
+        }.onFailure {
+            cameraError = "The camera couldn't start. Try again or choose a photo."
+        }
+    }
+
     // Pixel Material Teal Accent
     val pixelTeal = Color(0xFFAFC8CD)
     val pixelDarkText = Color(0xFF0F2A30)
     val controlBg = Color(0xFF1E2022)
-
-    val shutterInnerColor by animateColorAsState(
-        targetValue = Color.White,
-        label = "shutterInnerColor"
-    )
 
     Box(
         modifier = modifier
@@ -372,51 +486,12 @@ fun PixelCameraScreen(
                         )
 
                         if (hasCameraPermission) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    PreviewView(ctx).apply {
-                                        scaleType = PreviewView.ScaleType.FILL_CENTER
-                                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                        val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                                        cameraProviderFuture.addListener({
-                                            if (cameraMounted && !isPhotoCaptured) {
-                                                runCatching {
-                                                    val provider = cameraProviderFuture.get()
-                                                    cameraProvider = provider
-                                                    val preview = Preview.Builder().build().also {
-                                                        it.surfaceProvider = surfaceProvider
-                                                    }
-                                                    provider.unbindAll()
-                                                    provider.bindToLifecycle(
-                                                        lifecycleOwner,
-                                                        lensFacing,
-                                                        preview,
-                                                        imageCapture
-                                                    )
-                                                }.onFailure { cameraError = "The camera couldn't start. Try again or choose a photo." }
-                                            }
-                                        }, ContextCompat.getMainExecutor(ctx))
-                                    }
-                                },
-                                update = { view ->
-                                    if (cameraMounted && !isPhotoCaptured && cameraProvider != null) {
-                                        runCatching {
-                                            val provider = cameraProvider ?: return@runCatching
-                                            provider.unbindAll()
-                                            val preview = Preview.Builder().build().also {
-                                                it.surfaceProvider = view.surfaceProvider
-                                            }
-                                            provider.bindToLifecycle(
-                                                lifecycleOwner,
-                                                lensFacing,
-                                                preview,
-                                                imageCapture
-                                            )
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            surfaceRequest?.let { request ->
+                                CameraXViewfinder(
+                                    surfaceRequest = request,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
 
                         // Shutter Flash Overlay
@@ -469,7 +544,7 @@ fun PixelCameraScreen(
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_cam_photo),
-                                            contentDescription = "Photo Mode",
+                                            contentDescription = stringResource(R.string.camera_photo_mode_desc),
                                             tint = pixelDarkText,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -501,7 +576,7 @@ fun PixelCameraScreen(
                                 if (galleryThumbnailUri != null) {
                                     AsyncImage(
                                         model = galleryThumbnailUri,
-                                        contentDescription = "Gallery Thumbnail",
+                                        contentDescription = stringResource(R.string.camera_gallery_thumbnail_desc),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -512,7 +587,7 @@ fun PixelCameraScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PhotoLibrary,
-                                            contentDescription = "Open Gallery",
+                                            contentDescription = stringResource(R.string.camera_open_gallery_desc),
                                             tint = Color.White.copy(alpha = 0.9f),
                                             modifier = Modifier.size(24.dp)
                                         )
@@ -521,10 +596,15 @@ fun PixelCameraScreen(
                             }
 
                             // Center: Pixel Camera Shutter Button (Outer Ring + Solid Inner Circle)
+                            val takePhotoDesc = stringResource(R.string.camera_take_photo_desc)
                             Box(
                                 modifier = Modifier
                                     .size(76.dp)
                                     .clip(CircleShape)
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = takePhotoDesc
+                                        role = Role.Button
+                                    }
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -544,15 +624,18 @@ fun PixelCameraScreen(
                                                 object : ImageCapture.OnImageSavedCallback {
                                                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                                                         takingPhoto = false
-                                                        capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }?.delete()
+                                                        val previousDraft = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
                                                         capturedPhotoPath = photoFile.path
                                                         pickedGalleryPath = null
                                                         isPhotoCaptured = true
+                                                        if (previousDraft != null) {
+                                                            scope.launch(Dispatchers.IO) { previousDraft.delete() }
+                                                        }
                                                     }
 
                                                     override fun onError(exception: ImageCaptureException) {
                                                         takingPhoto = false
-                                                        photoFile.delete()
+                                                        scope.launch(Dispatchers.IO) { photoFile.delete() }
                                                         cameraError = "Couldn't take the photo. Please try again or choose a photo."
                                                     }
                                                 }
@@ -576,30 +659,42 @@ fun PixelCameraScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(60.dp)
-                                        .background(shutterInnerColor, CircleShape)
+                                        .statePulse(isShutterTriggered, squash = 0.84f)
+                                        .background(Color.White, CircleShape)
                                 )
                             }
 
                             // Right: Switch / Flip Camera Button
+                            var lensFlipTrigger by remember { mutableStateOf(0) }
                             Surface(
                                 onClick = {
-                                    lensFacing = if (lensFacing == CameraSelector.DEFAULT_BACK_CAMERA) {
+                                    val targetSelector = if (lensFacing == CameraSelector.DEFAULT_BACK_CAMERA) {
                                         CameraSelector.DEFAULT_FRONT_CAMERA
                                     } else {
                                         CameraSelector.DEFAULT_BACK_CAMERA
                                     }
+                                    val supported = runCatching {
+                                        cameraProvider?.hasCamera(targetSelector) == true
+                                    }.getOrDefault(false)
+                                    if (supported) {
+                                        lensFlipTrigger++
+                                        lensFacing = targetSelector
+                                    }
                                 },
+                                enabled = canSwitchLens,
                                 shape = CircleShape,
                                 color = Color(0xFF2C2C2E),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = if (canSwitchLens) 0.25f else 0.1f)),
                                 modifier = Modifier.size(52.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.Cameraswitch,
-                                        contentDescription = "Switch Camera",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
+                                        contentDescription = stringResource(R.string.camera_switch_desc),
+                                        tint = Color.White.copy(alpha = if (canSwitchLens) 1f else 0.38f),
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .iconMotion(lensFlipTrigger, IconMotion.Flip)
                                     )
                                 }
                             }
@@ -608,7 +703,7 @@ fun PixelCameraScreen(
                 }
             } else {
                 // Issue Details Screen
-                val categories = listOf("Pothole", "Streetlight", "Garbage", "Water", "Drainage", "Road", "Safety", "Other")
+                val categories = REPORT_CATEGORIES
 
                 var isLocationLoading by remember { mutableStateOf(false) }
                 var locationError by remember { mutableStateOf<String?>(null) }
@@ -684,7 +779,7 @@ fun PixelCameraScreen(
                         TopAppBar(
                             title = {
                                 Text(
-                                    text = "New Issue Report",
+                                    text = stringResource(R.string.camera_new_report_title),
                                     fontFamily = GoogleSans,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface
@@ -698,7 +793,7 @@ fun PixelCameraScreen(
                                 }) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                        contentDescription = "Back to camera",
+                                        contentDescription = stringResource(R.string.camera_back_desc),
                                         tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -707,7 +802,7 @@ fun PixelCameraScreen(
                                 if (issueTitle.isNotBlank() || issueText.isNotBlank() || capturedPhotoPath != null || pickedGalleryPath != null) {
                                     TextButton(onClick = { confirmingDraftDiscard = true }) {
                                         Text(
-                                            text = "Discard",
+                                            text = stringResource(R.string.camera_discard_short),
                                             fontFamily = GoogleSans,
                                             fontWeight = FontWeight.Medium
                                         )
@@ -739,16 +834,19 @@ fun PixelCameraScreen(
                                 OutlinedButton(
                                     onClick = {
                                         if (!isPosting) {
-                                            capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }?.delete()
+                                            val oldDraft = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
                                             capturedPhotoPath = null
                                             pickedGalleryPath = null
                                             isPhotoCaptured = false
+                                            if (oldDraft != null) {
+                                                scope.launch(Dispatchers.IO) { oldDraft.delete() }
+                                            }
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text(
-                                        text = "Retake",
+                                        text = stringResource(R.string.camera_retake),
                                         fontFamily = GoogleSans,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -758,38 +856,41 @@ fun PixelCameraScreen(
                                         val title = issueTitle.trim()
                                         val desc = effectiveDescription
                                         val cat = selectedCategory
-                                        val locName = currentLocationText.ifBlank { "Location on map" }
+                                        val locName = currentLocationText.ifBlank { mapLocationLabel }
                                         val subLoc = subLocationText
                                         val lat = detectedLat ?: 12.9716
                                         val lon = detectedLon ?: 77.5946
                                         val photoFile = capturedPhotoFile
                                         val galleryUri = pickedGalleryUri
 
-                                        // Persist photo to permanent app storage before clearing draft state so it is not deleted
-                                        val permanentPhotoFile = if (photoFile != null && photoFile.exists()) {
-                                            runCatching {
-                                                val permanentDir = File(context.filesDir, "issue_photos").apply { mkdirs() }
-                                                val target = File(permanentDir, "issue_${System.currentTimeMillis()}.jpg")
-                                                photoFile.copyTo(target, overwrite = true)
-                                                target
-                                            }.getOrNull() ?: photoFile
-                                        } else {
-                                            null
+                                        scope.launch {
+                                            // Copy photo off the main thread; only clear draft after submission succeeds
+                                            val permanentPhotoFile = if (photoFile != null && photoFile.exists()) {
+                                                withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        val permanentDir = File(context.filesDir, "issue_photos").apply { mkdirs() }
+                                                        val target = File(permanentDir, "issue_${System.currentTimeMillis()}.jpg")
+                                                        photoFile.copyTo(target, overwrite = true)
+                                                        target
+                                                    }.getOrNull() ?: photoFile
+                                                }
+                                            } else {
+                                                null
+                                            }
+
+                                            onPostIssue(
+                                                title,
+                                                desc,
+                                                cat,
+                                                locName,
+                                                subLoc,
+                                                lat,
+                                                lon,
+                                                permanentPhotoFile ?: photoFile,
+                                                galleryUri,
+                                                ::resetCameraScreenState
+                                            )
                                         }
-
-                                        resetCameraScreenState()
-
-                                        onPostIssue(
-                                            title,
-                                            desc,
-                                            cat,
-                                            locName,
-                                            subLoc,
-                                            lat,
-                                            lon,
-                                            permanentPhotoFile ?: photoFile,
-                                            galleryUri
-                                        )
                                     },
                                     enabled = isPostEnabled,
                                     modifier = Modifier.weight(2f)
@@ -802,13 +903,13 @@ fun PixelCameraScreen(
                                         )
                                         Spacer(Modifier.width(Spacing.space2))
                                         Text(
-                                            text = "Submitting...",
+                                            text = stringResource(R.string.camera_submitting),
                                             fontFamily = GoogleSans,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     } else {
                                         Text(
-                                            text = "Submit Report",
+                                            text = stringResource(R.string.camera_submit_report),
                                             fontFamily = GoogleSans,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -821,6 +922,8 @@ fun PixelCameraScreen(
                     Column(
                         modifier = Modifier
                             .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                            .imePadding()
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = Spacing.space4)
@@ -840,7 +943,7 @@ fun PixelCameraScreen(
                                 capturedPhotoFile != null -> {
                                     AsyncImage(
                                         model = capturedPhotoFile,
-                                        contentDescription = "Captured Issue Photo",
+                                        contentDescription = stringResource(R.string.camera_captured_photo_desc),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -848,7 +951,7 @@ fun PixelCameraScreen(
                                 pickedGalleryUri != null -> {
                                     AsyncImage(
                                         model = pickedGalleryUri,
-                                        contentDescription = "Selected Issue Photo",
+                                        contentDescription = stringResource(R.string.camera_selected_photo_desc),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -874,7 +977,7 @@ fun PixelCameraScreen(
                         ) {
                             StatusBadge(status = IssueStatus.Open)
                             Text(
-                                text = "DRAFT REPORT",
+                                text = stringResource(R.string.camera_draft_badge),
                                 fontFamily = GoogleSans,
                                 style = ExpressiveTextStyles.dataSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -889,7 +992,7 @@ fun PixelCameraScreen(
                             onValueChange = { if (it.length <= 100) issueTitle = it },
                             placeholder = {
                                 Text(
-                                    text = "Title",
+                                    text = stringResource(R.string.camera_title_label),
                                     fontFamily = GoogleSans,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -906,7 +1009,7 @@ fun PixelCameraScreen(
                             ),
                             supportingText = {
                                 Text(
-                                    text = "${issueTitle.length} / 100",
+                                    text = stringResource(R.string.camera_counter_format, issueTitle.length, 100),
                                     modifier = Modifier.fillMaxWidth(),
                                     fontFamily = GoogleSans,
                                     style = ExpressiveTextStyles.dataSmall,
@@ -923,7 +1026,7 @@ fun PixelCameraScreen(
                             onValueChange = { if (it.length <= 500) issueText = it },
                             placeholder = {
                                 Text(
-                                    text = "Description",
+                                    text = stringResource(R.string.camera_description_label),
                                     fontFamily = GoogleSans,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -941,7 +1044,7 @@ fun PixelCameraScreen(
                             ),
                             supportingText = {
                                 Text(
-                                    text = "${issueText.length} / 500",
+                                    text = stringResource(R.string.camera_counter_format, issueText.length, 500),
                                     modifier = Modifier.fillMaxWidth(),
                                     fontFamily = GoogleSans,
                                     style = ExpressiveTextStyles.dataSmall,
@@ -1005,6 +1108,18 @@ fun PixelCameraScreen(
                             minimapCameraState.position = CameraPosition.fromLatLngZoom(pinLatLng, 15f)
                         }
 
+                        val minimapUiSettings = remember {
+                            MapUiSettings(
+                                zoomControlsEnabled = false,
+                                scrollGesturesEnabled = false,
+                                zoomGesturesEnabled = false,
+                                tiltGesturesEnabled = false,
+                                rotationGesturesEnabled = false,
+                                mapToolbarEnabled = false,
+                                myLocationButtonEnabled = false
+                            )
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1013,23 +1128,16 @@ fun PixelCameraScreen(
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .clickable { onRequestPickLocationOnMap() }
                         ) {
+                            val reportLocationLabel = stringResource(R.string.camera_location_label)
                             GoogleMap(
                                 modifier = Modifier.fillMaxSize(),
                                 cameraPositionState = minimapCameraState,
-                                uiSettings = MapUiSettings(
-                                    zoomControlsEnabled = false,
-                                    scrollGesturesEnabled = false,
-                                    zoomGesturesEnabled = false,
-                                    tiltGesturesEnabled = false,
-                                    rotationGesturesEnabled = false,
-                                    mapToolbarEnabled = false,
-                                    myLocationButtonEnabled = false
-                                ),
+                                uiSettings = minimapUiSettings,
                                 onMapClick = { onRequestPickLocationOnMap() }
                             ) {
                                 Marker(
                                     state = rememberUpdatedMarkerState(position = pinLatLng),
-                                    title = "Report Location"
+                                    title = reportLocationLabel
                                 )
                             }
 
@@ -1055,7 +1163,7 @@ fun PixelCameraScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "Pick on map",
+                                        text = stringResource(R.string.camera_pick_on_map),
                                         fontFamily = GoogleSans,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.primary
@@ -1072,7 +1180,7 @@ fun PixelCameraScreen(
                             onValueChange = { currentLocationText = it },
                             placeholder = {
                                 Text(
-                                    text = "Address",
+                                    text = stringResource(R.string.camera_address_label),
                                     fontFamily = GoogleSans,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -1107,7 +1215,7 @@ fun PixelCameraScreen(
                             ),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = GoogleSans),
                             supportingText = {
-                                val helper = subLocationText.ifBlank {
+                                val helper = locationError ?: subLocationText.ifBlank {
                                     if (detectedLat != null && detectedLon != null) {
                                         String.format(Locale.US, "GPS: %.5f, %.5f", detectedLat, detectedLon)
                                     } else {
@@ -1118,7 +1226,11 @@ fun PixelCameraScreen(
                                     text = helper,
                                     fontFamily = GoogleSans,
                                     style = ExpressiveTextStyles.dataSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (locationError != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         )

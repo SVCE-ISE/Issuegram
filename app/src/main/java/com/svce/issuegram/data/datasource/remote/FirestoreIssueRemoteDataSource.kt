@@ -1,6 +1,10 @@
 package com.svce.issuegram.data.datasource.remote
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -9,10 +13,14 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import com.svce.issuegram.data.model.Issue
 import com.svce.issuegram.data.model.IssueCategory
 import com.svce.issuegram.data.model.IssueMilestone
+import com.svce.issuegram.data.model.IssueReply
 import com.svce.issuegram.data.model.IssueStatus
+import com.svce.issuegram.util.DataUriCodec
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -30,6 +38,31 @@ class FirestoreIssueRemoteDataSource(
 ) : IssueRemoteDataSource {
 
     private val issuesCollection = firestore.collection("issues")
+    private val reporterNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun String?.isGenericReporterPlaceholder(): Boolean {
+        val trimmed = this?.trim().orEmpty()
+        return trimmed.isEmpty() ||
+            trimmed.equals("Civic Reporter", ignoreCase = true) ||
+            trimmed.equals("Citizen Reporter", ignoreCase = true)
+    }
+
+    override suspend fun fetchUserDisplayName(userId: String): String? {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || cleanUid == "anonymous_user") return null
+        reporterNameCache[cleanUid]?.let { return it }
+        return try {
+            val snap = firestore.collection("users").document(cleanUid).get().await()
+            val name = snap.getString("displayName")?.takeIf { !it.isGenericReporterPlaceholder() }
+                ?: snap.getString("username")?.takeIf { !it.isGenericReporterPlaceholder() }
+            if (name != null) {
+                reporterNameCache[cleanUid] = name
+            }
+            name
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     override fun observeIssues(): Flow<List<Issue>> = callbackFlow {
         val registration = issuesCollection
@@ -76,82 +109,75 @@ class FirestoreIssueRemoteDataSource(
     }
 
     override suspend fun postIssue(issue: Issue): Issue {
-        val currentUserId = Firebase.auth.currentUser?.uid ?: "anonymous_user"
-        val authorDisplayName = issue.authorName.takeIf { it.isNotBlank() && !it.contains("@") }
-            ?: Firebase.auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+        val firebaseUser = Firebase.auth.currentUser
+        val currentUserId = firebaseUser?.uid ?: "anonymous_user"
+        val authorDisplayName = issue.authorName.takeIf { !it.isGenericReporterPlaceholder() && !it.contains("@") }
+            ?: firebaseUser?.displayName?.takeIf { !it.isGenericReporterPlaceholder() }
+            ?: fetchUserDisplayName(currentUserId)?.takeIf { !it.isGenericReporterPlaceholder() }
+            ?: firebaseUser?.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
             ?: "Civic Reporter"
 
         val ticketId = if (issue.ticketId.isBlank()) {
-            "IG-${(1000..9999).random()}"
+            "IG-${UUID.randomUUID().toString().take(6).uppercase()}"
         } else {
             issue.ticketId.removePrefix("#")
         }
 
         var remotePhotoUrl = issue.photoUri
 
-        // Upload photo to Firebase Storage if it's a local file/content URI
+        // Upload photo to Firebase Storage if it's a local file/content URI.
+        // If Firebase Storage is unavailable (e.g. unprovisioned bucket on Spark plan),
+        // fall back to a compact inline data:image/jpeg;base64,... URI so EVERY user on
+        // every device can see the photo instead of saving an unreadable local file:// path.
         if (!issue.photoUri.isNullOrBlank() &&
             !issue.photoUri.startsWith("http://") &&
             !issue.photoUri.startsWith("https://") &&
-            !issue.photoUri.startsWith("drawable://")
+            !issue.photoUri.startsWith("drawable://") &&
+            !DataUriCodec.isDataUri(issue.photoUri)
         ) {
-            try {
-                val bytes = readPhotoBytes(issue.photoUri)
-                if (bytes != null && bytes.isNotEmpty()) {
-                    val storageRef = storage.reference.child("issue_photos/${UUID.randomUUID()}.jpg")
-                    val uploadTask = storageRef.putBytes(bytes).await()
-                    remotePhotoUrl = storageRef.downloadUrl.await().toString()
-                }
-            } catch (e: Exception) {
-                // If storage upload fails (e.g. Firebase storage bucket not provisioned yet),
-                // we retain the local photo URI so it renders immediately on the posting device!
-                android.util.Log.w("FirestoreIssueRemoteDS", "Firebase storage upload failed: ${e.message}")
+            val bytes = readPhotoBytes(issue.photoUri)
+            if (bytes == null || bytes.isEmpty()) {
+                throw IllegalStateException("Could not read attached photo. Please retake or select another photo.")
             }
+            var uploadedUrl: String? = null
+            try {
+                val storageRef = storage.reference.child("issue_photos/${UUID.randomUUID()}.jpg")
+                val metadata = StorageMetadata.Builder()
+                    .setContentType("image/jpeg")
+                    .build()
+                storageRef.putBytes(bytes, metadata).await()
+                uploadedUrl = storageRef.downloadUrl.await().toString()
+            } catch (e: Exception) {
+                android.util.Log.w(
+                    "FirestoreIssueRemoteDS",
+                    "Firebase Storage upload failed (${e.message}); falling back to inline Firestore photo"
+                )
+            }
+            remotePhotoUrl = uploadedUrl
+                ?: encodeInlineFallbackPhoto(issue.photoUri, bytes)
+                ?: throw IllegalStateException("Photo could not be uploaded or encoded for sharing.")
         }
 
+        val createdAtInstant = issue.createdAt
+        val createdAtIso = createdAtInstant.toString()
         val nowIso = Instant.now().toString()
-        val defaultMilestones = listOf<Map<String, Any>>(
-            mapOf<String, Any>(
-                "id" to 1L,
-                "stepOrder" to 1,
-                "title" to "Issue Reported",
-                "actor" to authorDisplayName,
-                "timestamp" to nowIso,
-                "isCompleted" to true
-            ),
-            mapOf<String, Any>(
-                "id" to 2L,
-                "stepOrder" to 2,
-                "title" to "Acknowledged by Authority",
-                "actor" to "Civic Control",
-                "timestamp" to nowIso,
-                "isCompleted" to false
-            ),
-            mapOf<String, Any>(
-                "id" to 3L,
-                "stepOrder" to 3,
-                "title" to "Assigned to Department",
-                "actor" to "Public Works",
-                "timestamp" to nowIso,
-                "isCompleted" to false
-            ),
-            mapOf<String, Any>(
-                "id" to 4L,
-                "stepOrder" to 4,
-                "title" to "Work In Progress",
-                "actor" to "Field Operations",
-                "timestamp" to nowIso,
-                "isCompleted" to false
-            ),
-            mapOf<String, Any>(
-                "id" to 5L,
-                "stepOrder" to 5,
-                "title" to "Issue Resolved",
-                "actor" to "Civic Authority",
-                "timestamp" to nowIso,
-                "isCompleted" to false
-            )
+        val domainMilestones = listOf(
+            IssueMilestone(1L, 1, "Issue Reported", authorDisplayName, createdAtInstant, true),
+            IssueMilestone(2L, 2, "Acknowledged by Authority", "Civic Control", createdAtInstant, false),
+            IssueMilestone(3L, 3, "Assigned to Department", "Public Works", createdAtInstant, false),
+            IssueMilestone(4L, 4, "Work In Progress", "Field Operations", createdAtInstant, false),
+            IssueMilestone(5L, 5, "Issue Resolved", "Civic Authority", createdAtInstant, false)
         )
+        val defaultMilestones = domainMilestones.map { m ->
+            mapOf<String, Any>(
+                "id" to m.id,
+                "stepOrder" to m.stepOrder,
+                "title" to m.title,
+                "actor" to m.actor,
+                "timestamp" to m.timestamp.toString(),
+                "isCompleted" to m.isCompleted
+            )
+        }
 
         val docData = hashMapOf<String, Any?>(
             "ticketId" to ticketId,
@@ -167,10 +193,10 @@ class FirestoreIssueRemoteDataSource(
             "latitude" to issue.latitude,
             "longitude" to issue.longitude,
             "photoUri" to remotePhotoUrl,
-            "likes" to issue.likes,
+            "likes" to issue.likes.coerceAtLeast(0),
             "confirmedUserIds" to emptyList<String>(),
             "milestones" to defaultMilestones,
-            "createdAt" to issue.createdAt.toString(),
+            "createdAt" to createdAtIso,
             "updatedAt" to nowIso
         )
 
@@ -182,7 +208,9 @@ class FirestoreIssueRemoteDataSource(
             photoUri = remotePhotoUrl,
             isMine = true,
             authorName = authorDisplayName,
-            reporterId = currentUserId
+            authorId = currentUserId,
+            reporterId = currentUserId,
+            milestones = domainMilestones
         )
     }
 
@@ -196,13 +224,25 @@ class FirestoreIssueRemoteDataSource(
             if (snapshot.exists()) {
                 @Suppress("UNCHECKED_CAST")
                 val confirmedUsers = (snapshot.get("confirmedUserIds") as? List<String>) ?: emptyList()
+                val currentLikes = (snapshot.getLong("likes") ?: 0L).coerceAtLeast(0L)
                 val hasLiked = confirmedUsers.contains(currentUserId)
                 if (hasLiked) {
-                    transaction.update(docRef, "likes", FieldValue.increment(-1))
-                    transaction.update(docRef, "confirmedUserIds", FieldValue.arrayRemove(currentUserId))
+                    val newLikes = (currentLikes - 1L).coerceAtLeast(0L)
+                    transaction.update(
+                        docRef,
+                        mapOf(
+                            "likes" to newLikes,
+                            "confirmedUserIds" to FieldValue.arrayRemove(currentUserId)
+                        )
+                    )
                 } else {
-                    transaction.update(docRef, "likes", FieldValue.increment(1))
-                    transaction.update(docRef, "confirmedUserIds", FieldValue.arrayUnion(currentUserId))
+                    transaction.update(
+                        docRef,
+                        mapOf(
+                            "likes" to currentLikes + 1L,
+                            "confirmedUserIds" to FieldValue.arrayUnion(currentUserId)
+                        )
+                    )
                 }
             }
         }.await()
@@ -266,20 +306,34 @@ class FirestoreIssueRemoteDataSource(
                 )
             }
         }
-        docRef.update(updateMap).await()
+        // Enforce strict linear forward-only locked progression atomically in Firestore
+        val issueMeta = firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(docRef)
+            if (!snapshot.exists()) {
+                throw IllegalStateException("Issue $cleanTicketId does not exist.")
+            }
+            val currentRemoteStatus = (snapshot.getString("status"))?.let { raw ->
+                IssueStatus.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+            } ?: IssueStatus.Open
+            if (!currentRemoteStatus.canTransitionLinearlyTo(status)) {
+                throw IllegalStateException(
+                    "Status timeline is linear and locked; cannot move from ${currentRemoteStatus.name} to ${status.name}."
+                )
+            }
+            transaction.update(docRef, updateMap)
+            Pair(snapshot.getString("reporterId") ?: "", snapshot.getString("title") ?: "Civic Issue")
+        }.await()
 
-        // Also create a live notification document in Firestore for instant alerts across all devices
+        // Create a live notification document targeting ONLY the issue reporter (never self-notify the admin).
         try {
-            val snapshot = docRef.get().await()
-            val issueData = snapshot.data ?: emptyMap<String, Any?>()
-            val reporterId = issueData["reporterId"] as? String ?: ""
-            if (reporterId.isNotBlank()) {
-                val issueTitle = issueData["title"] as? String ?: "Civic Issue"
+            val currentActorId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            val (reporterId, issueTitle) = issueMeta
+            if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentActorId)) {
                 val activeMilestone = milestones.lastOrNull { it.isCompleted }
                 val milestoneDetail = activeMilestone?.title ?: "Status changed to ${status.name}"
 
-                val notifDoc = mapOf(
-                    "ticketId" to ticketId,
+                val notifDoc = hashMapOf<String, Any>(
+                    "ticketId" to cleanTicketId,
                     "userId" to reporterId,
                     "title" to issueTitle,
                     "issueTitle" to issueTitle,
@@ -289,6 +343,9 @@ class FirestoreIssueRemoteDataSource(
                     "createdAt" to Instant.now().toString(),
                     "isRead" to false
                 )
+                if (!currentActorId.isNullOrBlank()) {
+                    notifDoc["actorId"] = currentActorId
+                }
                 firestore.collection("notifications").add(notifDoc).await()
             }
         } catch (_: Exception) {
@@ -296,6 +353,114 @@ class FirestoreIssueRemoteDataSource(
         }
 
         Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override fun observeReplies(ticketId: String): Flow<List<IssueReply>> = callbackFlow {
+        val cleanTicketId = ticketId.removePrefix("#").trim()
+        if (cleanTicketId.isBlank()) {
+            trySend(emptyList())
+            awaitClose { }
+            return@callbackFlow
+        }
+        val registration = issuesCollection.document(cleanTicketId)
+            .collection("replies")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(REPLIES_QUERY_LIMIT)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val replies = snapshot.documents.mapNotNull { doc ->
+                    val data = doc.data ?: return@mapNotNull null
+                    val message = (data["message"] as? String)?.trim().orEmpty()
+                    if (message.isEmpty()) return@mapNotNull null
+                    val createdAt = runCatching {
+                        Instant.parse(data["createdAt"] as? String)
+                    }.getOrNull() ?: Instant.now()
+                    IssueReply(
+                        id = doc.id,
+                        senderId = data["senderId"] as? String ?: "",
+                        senderName = (data["senderName"] as? String)?.takeIf { it.isNotBlank() }
+                            ?: if (data["isAdmin"] as? Boolean == true) "Civic Admin" else "Reporter",
+                        isAdmin = data["isAdmin"] as? Boolean == true,
+                        message = message,
+                        createdAt = createdAt
+                    )
+                }
+                trySend(replies)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    override suspend fun postReply(
+        ticketId: String,
+        message: String,
+        senderName: String,
+        isAdmin: Boolean
+    ): Result<IssueReply> = try {
+        val cleanTicketId = ticketId.removePrefix("#").trim()
+        val trimmed = message.trim().take(MAX_REPLY_LENGTH)
+        val currentUser = Firebase.auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in to post a reply."))
+        if (cleanTicketId.isBlank() || trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Reply message cannot be empty."))
+        }
+
+        val resolvedName = senderName.trim()
+            .ifBlank { currentUser.displayName?.takeIf { it.isNotBlank() } ?: if (isAdmin) "Civic Admin" else "Reporter" }
+            .take(MAX_SENDER_NAME_LENGTH)
+        val nowInstant = Instant.now()
+        val nowIso = nowInstant.toString()
+
+        val replyDoc = hashMapOf<String, Any>(
+            "senderId" to currentUser.uid,
+            "senderName" to resolvedName,
+            "isAdmin" to isAdmin,
+            "message" to trimmed,
+            "createdAt" to nowIso
+        )
+
+        val docRef = issuesCollection.document(cleanTicketId)
+        val createdRef = docRef.collection("replies").add(replyDoc).await()
+
+        // Notify the issue reporter in real time when an admin posts a reply (never self-notify).
+        if (isAdmin) {
+            try {
+                val issueSnap = docRef.get().await()
+                val issueData = issueSnap.data ?: emptyMap<String, Any?>()
+                val reporterId = issueData["reporterId"] as? String ?: ""
+                if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentUser.uid)) {
+                    val issueTitle = issueData["title"] as? String ?: "Civic Issue"
+                    val issueStatus = issueData["status"] as? String ?: IssueStatus.Open.name
+                    val notifDoc = hashMapOf<String, Any>(
+                        "ticketId" to cleanTicketId,
+                        "userId" to reporterId,
+                        "actorId" to currentUser.uid,
+                        "title" to issueTitle,
+                        "issueTitle" to issueTitle,
+                        "status" to issueStatus,
+                        "kind" to "Reply",
+                        "message" to "$resolvedName: ${trimmed.take(140)}",
+                        "createdAt" to nowIso,
+                        "isRead" to false
+                    )
+                    firestore.collection("notifications").add(notifDoc).await()
+                }
+            } catch (_: Exception) {
+                // Notification creation is best-effort alongside reply creation
+            }
+        }
+
+        Result.success(
+            IssueReply(
+                id = createdRef.id,
+                senderId = currentUser.uid,
+                senderName = resolvedName,
+                isAdmin = isAdmin,
+                message = trimmed,
+                createdAt = nowInstant
+            )
+        )
     } catch (e: Exception) {
         Result.failure(e)
     }
@@ -343,14 +508,17 @@ class FirestoreIssueRemoteDataSource(
             status = status,
             area = data["area"] as? String ?: "",
             locationName = data["locationName"] as? String ?: "",
-            authorName = data["authorName"] as? String ?: "Civic Reporter",
+            authorName = (data["authorName"] as? String)?.takeIf { !it.isGenericReporterPlaceholder() }
+                ?: reporterNameCache[reporterId]
+                ?: "Civic Reporter",
             createdAt = createdAtInstant,
-            likes = (data["likes"] as? Number)?.toInt() ?: 0,
+            likes = ((data["likes"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
             isLikedByMe = currentUserId != null && confirmedUserIds.contains(currentUserId),
             photoUri = data["photoUri"] as? String,
             isMine = (currentUserId != null && reporterId == currentUserId),
             latitude = (data["latitude"] as? Number)?.toDouble() ?: 12.9716,
             longitude = (data["longitude"] as? Number)?.toDouble() ?: 77.5946,
+            authorId = reporterId.ifBlank { null },
             milestones = milestonesList,
             authorUsername = data["authorUsername"] as? String,
             reporterId = reporterId
@@ -359,34 +527,119 @@ class FirestoreIssueRemoteDataSource(
         null
     }
 
-    private suspend fun readPhotoBytes(uriStr: String): ByteArray? = withContext(Dispatchers.IO) {
-        runCatching {
-            val rawBytes = if (uriStr.startsWith("content://")) {
-                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
-            } else {
-                val path = if (uriStr.startsWith("file://")) uriStr.removePrefix("file://") else uriStr
-                File(path).readBytes()
-            } ?: return@runCatching null
+    private suspend fun encodeInlineFallbackPhoto(uriStr: String, initialBytes: ByteArray): String? {
+        DataUriCodec.encodeJpeg(initialBytes)?.let { return it }
+        for ((maxDim, quality) in INLINE_FALLBACK_STEPS) {
+            val candidate = readPhotoBytes(uriStr, maxDimensionPx = maxDim, jpegQuality = quality) ?: continue
+            DataUriCodec.encodeJpeg(candidate)?.let { return it }
+        }
+        return null
+    }
 
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+    private suspend fun readPhotoBytes(
+        uriStr: String,
+        maxDimensionPx: Int = MAX_UPLOAD_DIMENSION_PX,
+        jpegQuality: Int = JPEG_UPLOAD_QUALITY
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val openStream: () -> java.io.InputStream? = {
+                if (uriStr.startsWith("content://")) {
+                    context.contentResolver.openInputStream(Uri.parse(uriStr))
+                } else {
+                    val path = if (uriStr.startsWith("file://")) {
+                        Uri.parse(uriStr).path ?: uriStr.removePrefix("file://")
+                    } else {
+                        uriStr
+                    }
+                    File(path).takeIf { it.exists() }?.inputStream()
+                }
+            }
+
+            // 1. Read EXIF orientation without loading the full bitmap into memory
+            val orientation = runCatching {
+                openStream()?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+
+            // 2. Measure dimensions from stream without allocating pixel buffer.
+            // Note: BitmapFactory.decodeStream ALWAYS returns null when inJustDecodeBounds = true;
+            // only check that the stream itself opened and populated outWidth/outHeight.
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val boundsStream = openStream() ?: return@runCatching null
+            boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return@runCatching openStream()?.use { it.readBytes() }
+            }
+
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
             var sampleSize = 1
-            while (maxDim / sampleSize > 1280) {
+            while (maxDim / sampleSize > maxDimensionPx) {
                 sampleSize *= 2
             }
 
-            val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
-                ?: return@runCatching rawBytes
+            // 3. Decode subsampled bitmap directly from stream
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = openStream()?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                ?: return@runCatching null
+
+            val oriented = applyExifOrientation(decoded, orientation)
             try {
-                java.io.ByteArrayOutputStream().use { out ->
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                ByteArrayOutputStream().use { out ->
+                    oriented.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
                     out.toByteArray()
                 }
             } finally {
-                bitmap.recycle()
+                if (oriented !== decoded) {
+                    decoded.recycle()
+                }
+                oriented.recycle()
             }
+        }.onFailure { err ->
+            android.util.Log.e("FirestoreIssueRemoteDS", "readPhotoBytes failed for $uriStr", err)
         }.getOrNull()
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
+
+    companion object {
+        private const val MAX_UPLOAD_DIMENSION_PX = 1280
+        private const val JPEG_UPLOAD_QUALITY = 80
+        private const val REPLIES_QUERY_LIMIT = 100L
+        private const val MAX_REPLY_LENGTH = 500
+        private const val MAX_SENDER_NAME_LENGTH = 80
+        private val INLINE_FALLBACK_STEPS = listOf(
+            960 to 72,
+            800 to 62,
+            640 to 52,
+            480 to 42,
+            320 to 35
+        )
+
+        internal fun shouldNotifyReporterOnStatusUpdate(reporterId: String?, actorId: String?): Boolean {
+            val target = reporterId?.trim().orEmpty()
+            if (target.isBlank() || target == "anonymous_user") return false
+            val actor = actorId?.trim().orEmpty()
+            return actor.isBlank() || target != actor
+        }
     }
 }

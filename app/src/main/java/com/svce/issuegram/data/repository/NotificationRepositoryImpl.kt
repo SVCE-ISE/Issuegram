@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class NotificationRepositoryImpl(
@@ -39,10 +40,13 @@ class NotificationRepositoryImpl(
             remoteDataSource.observeNotifications().collect { updatedList ->
                 if (!hasLoadedInitial) {
                     hasLoadedInitial = true
-                    seenNotificationIds.addAll(updatedList.map { it.id })
+                    synchronized(seenNotificationIds) {
+                        seenNotificationIds.addAll(updatedList.map { it.id })
+                    }
                 } else {
                     for (notif in updatedList) {
-                        if (notif.isUnread && seenNotificationIds.add(notif.id)) {
+                        val isNew = synchronized(seenNotificationIds) { seenNotificationIds.add(notif.id) }
+                        if (notif.isUnread && isNew) {
                             onNewUnreadNotification(notif)
                         }
                     }
@@ -56,6 +60,14 @@ class NotificationRepositoryImpl(
 
     override suspend fun markAllAsRead(): Result<Unit> = runCatching {
         remoteDataSource.markAllAsRead()
-        _notifications.value = _notifications.value.map { it.copy(isUnread = false) }
+        _notifications.update { list -> list.map { it.copy(isUnread = false) } }
+    }
+
+    override suspend fun clearAllNotifications(): Result<Unit> = runCatching {
+        remoteDataSource.clearAllNotifications()
+        synchronized(seenNotificationIds) {
+            seenNotificationIds.clear()
+        }
+        _notifications.value = emptyList()
     }
 }

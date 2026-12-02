@@ -10,7 +10,10 @@ import com.svce.issuegram.ui.profile.ProfileViewModel
 import com.svce.issuegram.ui.screens.AlertsViewModel
 import com.svce.issuegram.ui.screens.IssueDetailViewModel
 
-class ViewModelFactory(private val appContainer: AppContainer) : ViewModelProvider.Factory {
+class ViewModelFactory(
+    private val appContainer: AppContainer,
+    private val initialTicketId: String? = null
+) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
@@ -35,7 +38,8 @@ class ViewModelFactory(private val appContainer: AppContainer) : ViewModelProvid
         modelClass.isAssignableFrom(AlertsViewModel::class.java) -> {
             AlertsViewModel(
                 getNotificationsUseCase = appContainer.getNotificationsUseCase,
-                markNotificationsAsReadUseCase = appContainer.markNotificationsAsReadUseCase
+                markNotificationsAsReadUseCase = appContainer.markNotificationsAsReadUseCase,
+                notificationRepository = appContainer.notificationRepository
             ) as T
         }
         modelClass.isAssignableFrom(IssueDetailViewModel::class.java) -> {
@@ -43,7 +47,8 @@ class ViewModelFactory(private val appContainer: AppContainer) : ViewModelProvid
                 getIssueDetailUseCase = appContainer.getIssueDetailUseCase,
                 toggleLikeUseCase = appContainer.toggleLikeUseCase,
                 issueRepository = appContainer.issueRepository,
-                observeCurrentUserUseCase = appContainer.observeCurrentUserUseCase
+                observeCurrentUserUseCase = appContainer.observeCurrentUserUseCase,
+                initialTicketId = initialTicketId
             ) as T
         }
         modelClass.isAssignableFrom(CivicMapViewModel::class.java) -> {

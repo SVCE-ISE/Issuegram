@@ -89,6 +89,15 @@ class ProfileOperationsUnitTest {
             signedOut = true
             currentUserFlow.value = null
         }
+
+        var deletedAccount: Boolean = false
+        override suspend fun deleteAccount(): Result<Unit> = if (shouldFail) {
+            Result.failure(RuntimeException("Recent sign-in required"))
+        } else {
+            deletedAccount = true
+            currentUserFlow.value = null
+            Result.success(Unit)
+        }
     }
 
     private val fakeIssueRepository = object : IssueRepository {
@@ -240,6 +249,32 @@ class ProfileOperationsUnitTest {
 
         assertTrue("AuthRepository signOut should be invoked", fakeAuthRepository.signedOut)
         assertNull(fakeAuthRepository.getCurrentUser())
+    }
+
+    @Test
+    fun testDeleteAccount_success_clearsUserAndCallsComplete() = runTest {
+        var completed = false
+        viewModel.deleteAccount { completed = true }
+        advanceUntilIdle()
+
+        assertTrue(completed)
+        assertTrue(fakeAuthRepository.deletedAccount)
+        assertNull(fakeAuthRepository.getCurrentUser())
+        assertFalse(viewModel.isBusy.value)
+        assertNull(viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun testDeleteAccount_failure_setsErrorMessageAndResetsBusy() = runTest {
+        fakeAuthRepository.shouldFail = true
+        var completed = false
+        viewModel.deleteAccount { completed = true }
+        advanceUntilIdle()
+
+        assertFalse(completed)
+        assertFalse(fakeAuthRepository.deletedAccount)
+        assertFalse(viewModel.isBusy.value)
+        assertEquals("Recent sign-in required", viewModel.errorMessage.value)
     }
 
     @Test

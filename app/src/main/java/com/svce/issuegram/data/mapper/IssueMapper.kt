@@ -10,6 +10,8 @@ import com.svce.issuegram.data.model.IssueStatus
 import java.time.Instant
 
 object IssueMapper {
+    private val TrailingDigitsRegex = Regex("\\d+$")
+
     fun toCivicDto(
         issue: Issue,
         id: Long = 0,
@@ -72,25 +74,21 @@ object IssueMapper {
         val cleanAuthor = when {
             isCurrentUsersIssue && currentDisplayName != null -> currentDisplayName
             dto.authorUsername.startsWith("user_") || dto.authorUsername.startsWith("citizen_") ->
-                currentDisplayName ?: "Praveen Zalaki"
+                currentDisplayName ?: "Civic Reporter"
             currentEmailPrefix != null &&
                 (
                     dto.authorUsername.equals(currentEmailPrefix, ignoreCase = true) ||
                         dto.authorUsername.equals(cleanEmailPrefix, ignoreCase = true)
                     ) ->
-                currentDisplayName ?: "Praveen Zalaki"
-            dto.authorUsername.contains("praveenzalaki", ignoreCase = true) ->
-                currentDisplayName ?: "Praveen Zalaki"
+                currentDisplayName ?: "Civic Reporter"
             else -> {
                 val candidate = dto.authorUsername.substringBefore("@")
-                val stripped = candidate.replace(Regex("\\d+$"), "").trim()
-                if (stripped.equals("praveenzalaki", ignoreCase = true)) {
-                    currentDisplayName ?: "Praveen Zalaki"
-                } else if (!candidate.contains(" ") && (candidate.contains("_") || candidate.contains("."))) {
+                val stripped = candidate.replace(TrailingDigitsRegex, "").trim()
+                if (!candidate.contains(" ") && (candidate.contains("_") || candidate.contains("."))) {
                     val words = stripped.split("_", ".").filter { it.isNotBlank() }
                     if (words.isNotEmpty()) words.joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } } else candidate
                 } else {
-                    candidate
+                    candidate.ifBlank { "Civic Reporter" }
                 }
             }
         }

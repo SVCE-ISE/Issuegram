@@ -22,7 +22,29 @@ enum class IssueStatus(@StringRes val labelRes: Int) {
     Assigned(R.string.status_assigned),
     InProgress(R.string.status_in_progress),
     Resolved(R.string.status_resolved),
-    Reopened(R.string.status_reopened)
+    Reopened(R.string.status_reopened);
+
+    /** 0-based index along the linear civic resolution pipeline. */
+    val timelineIndex: Int
+        get() = when (this) {
+            Open -> 0
+            Acknowledged, Reopened -> 1
+            Assigned -> 2
+            InProgress -> 3
+            Resolved -> 4
+        }
+
+    /** Returns the single next status allowed in linear forward-only progression, or null once locked at Resolved. */
+    fun nextLinearStatus(): IssueStatus? = when (this) {
+        Open -> Acknowledged
+        Acknowledged, Reopened -> Assigned
+        Assigned -> InProgress
+        InProgress -> Resolved
+        Resolved -> null
+    }
+
+    /** True only when [target] is the exact next linear forward step (never backward, same, or skipping). */
+    fun canTransitionLinearlyTo(target: IssueStatus): Boolean = nextLinearStatus() == target
 }
 
 @Immutable

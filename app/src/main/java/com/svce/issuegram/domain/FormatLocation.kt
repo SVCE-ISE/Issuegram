@@ -1,10 +1,14 @@
 package com.svce.issuegram.domain
 
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import java.util.Locale
 
+private val TrailingDigitsRegex = Regex("\\d+$")
+
+@Immutable
 data class FormattedAddress(val primary: String, val secondary: String?)
 
 /**
@@ -103,10 +107,7 @@ fun resolveReporterDisplayName(
     val candidate = authorName?.takeIf { it.isNotBlank() } ?: authorUsername?.takeIf { it.isNotBlank() }
     if (candidate != null) {
         val candidateWithoutEmail = candidate.substringBefore("@")
-        val stripped = candidateWithoutEmail.replace(Regex("\\d+$"), "").trim()
-        if (stripped.equals("praveenzalaki", ignoreCase = true)) {
-            return googleDisplayName ?: "Praveen Zalaki"
-        }
+        val stripped = candidateWithoutEmail.replace(TrailingDigitsRegex, "").trim()
         if (!candidateWithoutEmail.contains(" ") && (candidateWithoutEmail.contains("_") || candidateWithoutEmail.contains("."))) {
             val words = stripped.split("_", ".").filter { it.isNotBlank() }
             if (words.isNotEmpty()) {

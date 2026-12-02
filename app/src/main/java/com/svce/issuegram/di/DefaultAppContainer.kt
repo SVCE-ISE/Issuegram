@@ -28,7 +28,7 @@ class DefaultAppContainer(private val context: Context = IssuegramApplication.in
         FirestoreIssueRemoteDataSource(context)
     }
     private val issueLocalDataSource by lazy { IssueLocalDataSource() }
-    private val authRemoteDataSource by lazy { FirebaseAuthRemoteDataSource() }
+    private val authRemoteDataSource by lazy { FirebaseAuthRemoteDataSource(context) }
     private val notificationRemoteDataSource by lazy {
         FirestoreNotificationRemoteDataSource(context)
     }

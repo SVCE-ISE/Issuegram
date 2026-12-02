@@ -1,8 +1,59 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: issues
+// Document ID: {issueId} (ticketId, e.g., IG-XXXXXX)
+// Fields:
+//   - reporterId: string (required) - Firebase Auth UID of the issue reporter
+//   - ticketId, authorName, authorUsername, title, description, category,
+//     status, area, locationName, photoUri, createdAt, updatedAt: string
+//     (status follows strict linear forward-only admin progression:
+//      Open -> Acknowledged [or legacy Reopened] -> Assigned -> InProgress -> Resolved)
+//   - latitude, longitude: number
+//   - likes: number
+//   - confirmedUserIds: list<string>
+//   - milestones: list<map>
+//
+// Subcollection: issues/{issueId}/replies
+// Document ID: {replyId}
+// Fields (all required, immutable after creation):
+//   - senderId: string (required, == request.auth.uid) - UID of reply author
+//   - senderName: string (required, 1..80 chars) - display name of reply author
+//   - isAdmin: bool (required, == isAdmin()) - verified admin badge flag
+//   - message: string (required, 1..500 chars) - chat message body
+//   - createdAt: string (required, 10..64 chars) - ISO-8601 creation timestamp
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - isAdmin: bool (restricted; non-owner non-admins cannot set true or modify;
+//     app owner UID 2Ww4B6wIbcW3642LjCwJ9S27Z7I3 can always manage isAdmin)
+//   - user profile fields
+//
+// Collection: notifications
+// Document ID: {notifId}
+// Fields:
+//   - userId: string (required) - recipient Firebase Auth UID
+//   - isRead: bool (updatable by recipient only)
+//   - ticketId, title, issueTitle, status, kind, message, createdAt, actorId
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn() && request.auth.uid == '2Ww4B6wIbcW3642LjCwJ9S27Z7I3';
     }
 
     function isAdmin() {
@@ -11,6 +62,74 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
     }
 
+    function parentIssueExists(issueId) {
+      return exists(/databases/$(database)/documents/issues/$(issueId));
+    }
+
+    function isIssueReporter(issueId) {
+      return isSignedIn() &&
+        parentIssueExists(issueId) &&
+        get(/databases/$(database)/documents/issues/$(issueId)).data.reporterId == request.auth.uid;
+    }
+
+    // Maps issue status values to their linear progression step (1..5), or 0 if unrecognized.
+    // Legacy 'Reopened' issues are mapped to step 2 so they can advance linearly to 'Assigned' (3).
+    function statusStep(status) {
+      return status == 'Open' ? 1 :
+        (status == 'Acknowledged' || status == 'Reopened') ? 2 :
+        status == 'Assigned' ? 3 :
+        status == 'InProgress' ? 4 :
+        status == 'Resolved' ? 5 : 0;
+    }
+
+    // Enforces strict linear forward-only locked status progression on issue updates:
+    // Open (1) -> Acknowledged (2) -> Assigned (3) -> InProgress (4) -> Resolved (5)
+    function isValidStatusTransition() {
+      return request.resource.data.status == resource.data.status || (
+        isAdmin() &&
+        request.resource.data.status is string &&
+        request.resource.data.status != 'Reopened' &&
+        statusStep(resource.data.status) > 0 &&
+        statusStep(request.resource.data.status) == statusStep(resource.data.status) + 1
+      );
+    }
+
+    // Domain Validator: issues/{issueId}/replies/{replyId}
+    function isValidReply(data) {
+      return data.keys().hasOnly(['senderId', 'senderName', 'isAdmin', 'message', 'createdAt']) &&
+        data.keys().hasAll(['senderId', 'senderName', 'isAdmin', 'message', 'createdAt']) &&
+        data.senderId is string &&
+        data.senderId == request.auth.uid &&
+        data.isAdmin is bool &&
+        data.isAdmin == isAdmin() &&
+        data.senderName is string &&
+        data.senderName.size() >= 1 &&
+        data.senderName.size() <= 80 &&
+        data.message is string &&
+        data.message.size() >= 1 &&
+        data.message.size() <= 500 &&
+        data.createdAt is string &&
+        data.createdAt.size() >= 10 &&
+        data.createdAt.size() <= 64;
+    }
+
+    // Domain Validators: strict boolean-only isAdmin writes for owner/admin management
+    function isValidAdminFlagCreate(data) {
+      return data.keys().hasOnly(['isAdmin']) &&
+        'isAdmin' in data &&
+        data.isAdmin is bool;
+    }
+
+    function isValidAdminFlagUpdate(data, existing) {
+      return data.diff(existing).affectedKeys().hasOnly(['isAdmin']) &&
+        'isAdmin' in data &&
+        data.isAdmin is bool;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
     match /issues/{issueId} {
       allow read: if true;
       allow create: if isSignedIn() && request.resource.data.reporterId == request.auth.uid;
@@ -18,18 +137,32 @@ service cloud.firestore {
         resource.data.reporterId == request.auth.uid ||
         isAdmin() ||
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'confirmedUserIds'])
-      );
+      ) && isValidStatusTransition();
       allow delete: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+
+      // Public real-time admin-and-reporter chat thread for an issue
+      match /replies/{replyId} {
+        allow read: if true;
+        allow create: if isSignedIn() &&
+          parentIssueExists(issueId) &&
+          (isAdmin() || isIssueReporter(issueId)) &&
+          isValidReply(request.resource.data);
+        allow update: if false;
+        allow delete: if isAdmin() || (isSignedIn() && resource.data.senderId == request.auth.uid);
+      }
     }
 
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() &&
+      allow create: if (isSignedIn() &&
         request.auth.uid == userId &&
-        (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false);
+        (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)) ||
+        ((isOwner() || isAdmin()) && isValidAdminFlagCreate(request.resource.data));
       allow update: if (isSignedIn() &&
         request.auth.uid == userId &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin'])) || isAdmin();
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin'])) ||
+        (isOwner() && isValidAdminFlagUpdate(request.resource.data, resource.data)) ||
+        (isAdmin() && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin is bool));
       allow delete: if isAdmin();
     }
 
@@ -40,6 +173,11 @@ service cloud.firestore {
         resource.data.userId == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
       allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Default deny for any unmatched collections/documents
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

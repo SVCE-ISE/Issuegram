@@ -8,5 +8,6 @@ interface AuthRemoteDataSource {
     fun getCurrentUser(): User?
     suspend fun updateDisplayName(name: String)
     suspend fun updatePhotoUri(uri: String?)
+    suspend fun deleteAccount() {}
     fun signOut()
 }

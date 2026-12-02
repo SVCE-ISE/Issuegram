@@ -18,11 +18,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
+import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -34,13 +36,23 @@ import com.google.firebase.auth.auth
 import com.svce.issuegram.ui.navigation.IssuegramApp
 import com.svce.issuegram.ui.screens.LoginScreen
 import com.svce.issuegram.ui.theme.IssuegramTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+
+private val ValidTicketIdRegex = Regex("^[A-Za-z0-9_-]{2,32}$")
+
+internal fun sanitizeTicketId(raw: String?): String? {
+    val cleaned = raw?.trim()?.removePrefix("#") ?: return null
+    return cleaned.takeIf { ValidTicketIdRegex.matches(it) }
+}
+
+internal fun extractValidTicketId(intent: android.content.Intent?): String? = sanitizeTicketId(intent?.getStringExtra("ticketId"))
 
 private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     addOnCompleteListener { task ->
         if (task.isSuccessful) {
-            cont.resume(task.result, onCancellation = null)
+            cont.resume(task.result) { _, _, _ -> }
         } else {
             cont.resumeWith(Result.failure(task.exception ?: RuntimeException("Firebase task failed")))
         }
@@ -57,13 +69,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinkTicketId = intent.getStringExtra("ticketId")?.takeIf { it.isNotBlank() }
+        extractValidTicketId(intent)?.let { validId ->
+            deepLinkTicketId = validId
+        } ?: run {
+            if (intent.hasExtra("ticketId")) {
+                Log.w("MainActivity", "Rejected malformed ticketId deep link in onNewIntent")
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        deepLinkTicketId = intent?.getStringExtra("ticketId")?.takeIf { it.isNotBlank() }
+        window.isNavigationBarContrastEnforced = false
+        deepLinkTicketId = extractValidTicketId(intent)
 
         // Initialize Google Maps SDK with Activity Context to prevent visual service WindowManager warnings
         try {
@@ -95,6 +114,7 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = true
             ) {
                 val context = LocalContext.current
+                val webClientId = stringResource(R.string.default_web_client_id)
                 val credentialManager = remember { CredentialManager.create(context) }
                 var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
                 DisposableEffect(Unit) {
@@ -109,28 +129,49 @@ class MainActivity : ComponentActivity() {
                 var isSigningIn by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
 
-                // Firebase profile synchronization helper
+                // Firebase profile synchronization helper (preserves any custom profile fields)
                 fun syncUserProfile(user: com.google.firebase.auth.FirebaseUser) {
                     val displayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email?.substringBefore('@') ?: "Citizen Reporter"
                     val username = user.email?.substringBefore('@')?.replace('.', '_')?.replace('-', '_') ?: "user_${user.uid.take(8)}"
                     val avatarUrl = user.photoUrl?.toString()
 
-                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching {
-                            val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                            val profileData = hashMapOf(
+                            val docRef = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                .collection("users")
+                                .document(user.uid)
+                            val existing = docRef.get().awaitResult()
+                            val profileData = hashMapOf<String, Any?>(
                                 "id" to user.uid,
-                                "displayName" to displayName,
-                                "username" to username,
-                                "avatarUrl" to avatarUrl,
                                 "updatedAt" to java.time.Instant.now().toString()
                             )
-                            firestore.collection("users").document(user.uid)
-                                .set(profileData, com.google.firebase.firestore.SetOptions.merge())
+                            if (existing.getString("displayName").isNullOrBlank()) {
+                                profileData["displayName"] = displayName
+                            }
+                            if (existing.getString("username").isNullOrBlank()) {
+                                profileData["username"] = username
+                            }
+                            if (!existing.contains("avatarUrl") && avatarUrl != null) {
+                                profileData["avatarUrl"] = avatarUrl
+                            }
+                            val fcmToken = runCatching {
+                                com.google.firebase.messaging.FirebaseMessaging.getInstance().token.awaitResult()
+                            }.getOrNull()
+                            if (!fcmToken.isNullOrBlank()) {
+                                profileData["fcmToken"] = fcmToken
+                            }
+                            docRef.set(profileData, com.google.firebase.firestore.SetOptions.merge()).awaitResult()
                         }
                     }
                 }
 
+                // Keep profile displayName & fcmToken synced even when already signed in on launch
+                androidx.compose.runtime.LaunchedEffect(currentUser?.uid) {
+                    currentUser?.let { syncUserProfile(it) }
+                }
+
+                val authMissingIdTokenMsg = stringResource(R.string.auth_missing_id_token)
+                val authUnknownErrorMsg = stringResource(R.string.auth_unknown_error)
                 // Legacy Google Sign-In Intent Fallback launcher
                 val legacyGoogleSignInLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult()
@@ -146,16 +187,24 @@ class MainActivity : ComponentActivity() {
                                 val authResult = Firebase.auth.signInWithCredential(authCredential).awaitResult()
                                 authResult.user?.let { syncUserProfile(it) }
                             } else {
-                                Toast.makeText(context, "Google authentication did not provide an ID token", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, authMissingIdTokenMsg, Toast.LENGTH_SHORT).show()
                             }
                         } catch (e: ApiException) {
                             Log.w("IssuegramAuth", "Legacy Google Sign-In failed or cancelled: statusCode=${e.statusCode}")
                             if (e.statusCode != 12501) { // 12501 = SIGN_IN_CANCELLED
-                                Toast.makeText(context, "Sign-in error: ${e.statusCode}", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    this@MainActivity.getString(R.string.auth_sign_in_error, e.statusCode),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         } catch (e: Exception) {
                             Log.e("IssuegramAuth", "Legacy Sign-In error: ${e.message}", e)
-                            Toast.makeText(context, "Sign-in failed: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                this@MainActivity,
+                                this@MainActivity.getString(R.string.auth_sign_in_failed, e.localizedMessage ?: authUnknownErrorMsg),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         } finally {
                             isSigningIn = false
                         }
@@ -163,7 +212,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 fun launchLegacyGoogleSignIn() {
-                    val webClientId = context.getString(R.string.default_web_client_id)
                     val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                         .requestIdToken(webClientId)
                         .requestEmail()
@@ -178,9 +226,8 @@ class MainActivity : ComponentActivity() {
                         onGoogleSignIn = {
                             scope.launch {
                                 isSigningIn = true
+                                var handedOffToLegacy = false
                                 try {
-                                    val webClientId = context.getString(R.string.default_web_client_id)
-
                                     // Modern Credential Manager Bottom Sheet option:
                                     // setFilterByAuthorizedAccounts(false) surfaces the native bottom sheet with all Google accounts on device
                                     val googleIdOption = GetGoogleIdOption.Builder()
@@ -211,19 +258,25 @@ class MainActivity : ComponentActivity() {
                                     val authCredential = GoogleAuthProvider.getCredential(idToken, null)
                                     val authResult = Firebase.auth.signInWithCredential(authCredential).awaitResult()
                                     authResult.user?.let { syncUserProfile(it) }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: GetCredentialCancellationException) {
                                     Log.w("IssuegramAuth", "User dismissed Credential Manager bottom sheet")
                                 } catch (e: NoCredentialException) {
                                     Log.i("IssuegramAuth", "No Credential Manager accounts; falling back to GoogleSignInClient...")
+                                    handedOffToLegacy = true
                                     launchLegacyGoogleSignIn()
                                 } catch (e: Exception) {
                                     Log.w(
                                         "IssuegramAuth",
                                         "Credential Manager encountered ${e::class.java.simpleName}: ${e.message}. Triggering fallback..."
                                     )
+                                    handedOffToLegacy = true
                                     launchLegacyGoogleSignIn()
                                 } finally {
-                                    isSigningIn = false
+                                    if (!handedOffToLegacy) {
+                                        isSigningIn = false
+                                    }
                                 }
                             }
                         }

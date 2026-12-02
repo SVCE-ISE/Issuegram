@@ -1,6 +1,5 @@
 package com.svce.issuegram.data.repository
 
-import com.google.firebase.auth.auth
 import com.svce.issuegram.data.datasource.local.IssueLocalDataSource
 import com.svce.issuegram.data.datasource.remote.IssueRemoteDataSource
 import com.svce.issuegram.data.model.Issue
@@ -50,19 +49,23 @@ class IssueRepositoryImpl(
 
     override fun getFeedIssues(): Flow<List<Issue>> = localDataSource.issuesFlow
 
-    override fun getIssueById(ticketId: String): Flow<Issue?> = localDataSource.issuesFlow.map { list ->
-        list.firstOrNull { it.ticketId.equals(ticketId, ignoreCase = true) }
-            ?: list.firstOrNull { it.ticketId.endsWith(ticketId, ignoreCase = true) }
+    override fun getIssueById(ticketId: String): Flow<Issue?> {
+        val cleanId = ticketId.removePrefix("#").trim()
+        return localDataSource.issuesFlow.map { list ->
+            if (cleanId.isEmpty()) {
+                null
+            } else {
+                list.firstOrNull { it.ticketId.removePrefix("#").equals(cleanId, ignoreCase = true) }
+            }
+        }
     }
 
-    override fun getUserIssues(userId: String, authorName: String): Flow<List<Issue>> {
-        return localDataSource.issuesFlow.map { list ->
-            list.filter { issue ->
-                if (issue.reporterId.isNotBlank() && userId.isNotBlank()) {
-                    issue.reporterId == userId
-                } else {
-                    issue.isMine
-                }
+    override fun getUserIssues(userId: String, authorName: String): Flow<List<Issue>> = localDataSource.issuesFlow.map { list ->
+        list.filter { issue ->
+            if (issue.reporterId.isNotBlank() && userId.isNotBlank()) {
+                issue.reporterId == userId
+            } else {
+                issue.isMine
             }
         }
     }
@@ -139,8 +142,9 @@ class IssueRepositoryImpl(
             localDataSource.updateIssue(updated)
             Result.success(updated)
         } else {
+            val cleanId = ticketId.removePrefix("#").trim()
             val current = localDataSource.issuesFlow.first().firstOrNull {
-                it.ticketId.equals(ticketId, ignoreCase = true) || it.ticketId.endsWith(ticketId, ignoreCase = true)
+                cleanId.isNotEmpty() && it.ticketId.removePrefix("#").equals(cleanId, ignoreCase = true)
             }
             if (current != null) {
                 val locallyUpdated = current.copy(
@@ -159,9 +163,20 @@ class IssueRepositoryImpl(
     }
 
     override suspend fun updateStatus(ticketId: String, status: com.svce.issuegram.data.model.IssueStatus): Result<Unit> {
+        val currentIssue = localDataSource.getIssue(ticketId)
+        if (currentIssue != null && !currentIssue.status.canTransitionLinearlyTo(status)) {
+            return Result.failure(
+                IllegalStateException("Status timeline is linear and locked; cannot move from ${currentIssue.status.name} to ${status.name}.")
+            )
+        }
         val updatedIssue = localDataSource.updateStatus(ticketId, status)
         val milestones = updatedIssue?.milestones ?: emptyList()
-        return remoteDataSource.updateStatus(ticketId, status, milestones)
+        val result = remoteDataSource.updateStatus(ticketId, status, milestones)
+        if (result.isFailure && currentIssue != null) {
+            // Roll back the optimistic local advance so the timeline never shows an unsaved status
+            localDataSource.updateIssue(currentIssue)
+        }
+        return result
     }
 
     override suspend fun refreshIssues(): Result<Unit> = try {
@@ -171,4 +186,15 @@ class IssueRepositoryImpl(
     } catch (e: Exception) {
         Result.failure(e)
     }
+
+    override fun observeReplies(ticketId: String): Flow<List<com.svce.issuegram.data.model.IssueReply>> = remoteDataSource.observeReplies(ticketId)
+
+    override suspend fun postReply(
+        ticketId: String,
+        message: String,
+        senderName: String,
+        isAdmin: Boolean
+    ): Result<com.svce.issuegram.data.model.IssueReply> = remoteDataSource.postReply(ticketId, message, senderName, isAdmin)
+
+    override suspend fun resolveUserDisplayName(userId: String): String? = remoteDataSource.fetchUserDisplayName(userId)
 }

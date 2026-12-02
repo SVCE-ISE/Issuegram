@@ -1,9 +1,11 @@
 package com.svce.issuegram.data
 
+import androidx.compose.runtime.Immutable
 import com.svce.issuegram.data.model.Issue
 import com.svce.issuegram.data.model.IssueStatus
 import java.time.Instant
 
+@Immutable
 data class TimelineEvent(val status: IssueStatus, val at: Instant?)
 
 /**

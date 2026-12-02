@@ -19,4 +19,7 @@ data object NotificationsKey : NavKey
 data object ProfileKey : NavKey
 
 @Serializable
-data class IssueDetailKey(val ticketId: String) : NavKey
+data class IssueDetailKey(
+    val ticketId: String,
+    val tabScope: String = ""
+) : NavKey

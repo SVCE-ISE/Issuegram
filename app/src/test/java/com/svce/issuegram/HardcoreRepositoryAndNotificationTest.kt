@@ -40,8 +40,7 @@ class HardcoreRepositoryAndNotificationTest {
             return initialIssues
         }
 
-        override suspend fun fetchIssueById(ticketId: String): Issue? =
-            initialIssues.firstOrNull { it.ticketId.equals(ticketId, ignoreCase = true) }
+        override suspend fun fetchIssueById(ticketId: String): Issue? = initialIssues.firstOrNull { it.ticketId.equals(ticketId, ignoreCase = true) }
 
         override suspend fun postIssue(issue: Issue): Issue = issue
 
@@ -84,17 +83,50 @@ class HardcoreRepositoryAndNotificationTest {
     )
 
     @Test
-    fun updateStatus_propagatesRemoteFailure_andUpdatesLocalCache() = runTest {
+    fun updateStatus_propagatesRemoteFailure_andRollsBackLocalCache() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val local = IssueLocalDataSource().apply { updateIssues(listOf(sampleIssue("IG-500"))) }
         val remote = FakeIssueRemoteDataSource(shouldFailUpdateStatus = true)
         val repo = IssueRepositoryImpl(remote, local, TestScope(dispatcher))
 
-        val result = repo.updateStatus("IG-500", IssueStatus.InProgress)
+        val result = repo.updateStatus("IG-500", IssueStatus.Acknowledged)
 
         assertTrue("Expected remote failure to propagate", result.isFailure)
         val updated = repo.getIssueById("IG-500").first()
-        assertEquals(IssueStatus.InProgress, updated?.status)
+        assertEquals("Unsaved status must be rolled back", IssueStatus.Open, updated?.status)
+    }
+
+    @Test
+    fun updateStatus_enforcesStrictLinearForwardOnlyLockedProgression() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val local = IssueLocalDataSource().apply { updateIssues(listOf(sampleIssue("IG-LIN"))) }
+        val remote = FakeIssueRemoteDataSource()
+        val repo = IssueRepositoryImpl(remote, local, TestScope(dispatcher))
+
+        // Skipping ahead (Open -> Assigned or Open -> Resolved) must be rejected
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Assigned).isFailure)
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Resolved).isFailure)
+        assertEquals(IssueStatus.Open, repo.getIssueById("IG-LIN").first()?.status)
+
+        // Exact linear step-by-step progression must succeed
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Acknowledged).isSuccess)
+        assertEquals(IssueStatus.Acknowledged, repo.getIssueById("IG-LIN").first()?.status)
+
+        // Reverting backward (Acknowledged -> Open) or repeating same status must be rejected
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Open).isFailure)
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Acknowledged).isFailure)
+        assertEquals(IssueStatus.Acknowledged, repo.getIssueById("IG-LIN").first()?.status)
+
+        // Complete linear chain through Resolved
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Assigned).isSuccess)
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.InProgress).isSuccess)
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Resolved).isSuccess)
+        assertEquals(IssueStatus.Resolved, repo.getIssueById("IG-LIN").first()?.status)
+
+        // Once Resolved, permanently locked (cannot move to any other status)
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.InProgress).isFailure)
+        assertTrue(repo.updateStatus("IG-LIN", IssueStatus.Open).isFailure)
+        assertEquals(IssueStatus.Resolved, repo.getIssueById("IG-LIN").first()?.status)
     }
 
     @Test
@@ -236,10 +268,8 @@ class HardcoreRepositoryAndNotificationTest {
             override suspend fun postIssue(issue: Issue): Issue = issue
             override suspend fun toggleLike(ticketId: String) {}
             override suspend fun deleteIssue(ticketId: String): Result<Unit> = Result.success(Unit)
-            override suspend fun editIssue(ticketId: String, title: String, description: String?, locationName: String?) =
-                Result.failure<Issue>(UnsupportedOperationException())
-            override suspend fun updateStatus(ticketId: String, status: IssueStatus, milestones: List<IssueMilestone>) =
-                Result.success(Unit)
+            override suspend fun editIssue(ticketId: String, title: String, description: String?, locationName: String?) = Result.failure<Issue>(UnsupportedOperationException())
+            override suspend fun updateStatus(ticketId: String, status: IssueStatus, milestones: List<IssueMilestone>) = Result.success(Unit)
         }
         val repo = IssueRepositoryImpl(remote, IssueLocalDataSource(), TestScope(dispatcher))
         assertEquals(0, repo.getFeedIssues().first().size)
@@ -258,5 +288,32 @@ class HardcoreRepositoryAndNotificationTest {
 
         local.addIssue(issue)
         assertEquals(1, local.issuesFlow.first().size)
+    }
+
+    @Test
+    fun localDataSource_exactTicketMatching_doesNotMatchSuffixOrBlank() = runTest {
+        val local = IssueLocalDataSource()
+        local.updateIssues(listOf(sampleIssue("IG-1001"), sampleIssue("IG-2001")))
+
+        // Suffix "1" or blank "" must never match or delete unrelated tickets
+        local.deleteIssue("")
+        local.deleteIssue("1")
+        local.toggleLike("1")
+        assertEquals(2, local.issuesFlow.first().size)
+        assertTrue(local.issuesFlow.first().all { it.likes == 0 })
+
+        // Hash-prefixed exact match should work
+        local.deleteIssue("#IG-1001")
+        assertEquals(listOf("IG-2001"), local.issuesFlow.first().map { it.ticketId })
+    }
+
+    @Test
+    fun localDataSource_reopenedStatus_doesNotMarkResolvedCompleted() = runTest {
+        val local = IssueLocalDataSource()
+        local.updateIssues(listOf(sampleIssue("IG-REOPEN-1")))
+
+        val updated = local.updateStatus("IG-REOPEN-1", IssueStatus.Reopened)
+        val resolvedStep = updated?.milestones?.firstOrNull { it.stepOrder == 5 }
+        assertFalse("Reopened issue must not mark Resolved milestone completed", resolvedStep?.isCompleted == true)
     }
 }

@@ -26,12 +26,12 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,13 +79,18 @@ fun IssueCard(
             contentAlignment = Alignment.Center
         ) {
             if (!issue.photoUri.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val imageRequest = remember(context, issue.photoUri) {
+                    ImageRequest.Builder(context)
                         .data(issue.photoUri)
                         .crossfade(true)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = imageRequest,
                     contentDescription = stringResource(R.string.issue_photo_desc, issue.ticketId),
                     contentScale = ContentScale.Crop,
+                    placeholder = painterResource(R.drawable.image_placeholder),
+                    error = painterResource(R.drawable.image_placeholder),
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

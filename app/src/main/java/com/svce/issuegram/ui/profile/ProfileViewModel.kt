@@ -1,6 +1,7 @@
 package com.svce.issuegram.ui.profile
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.Firebase
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
+@Immutable
 data class ProfileUiState(
     val user: User? = null,
     val postedIssues: List<Issue> = emptyList(),
@@ -67,11 +69,20 @@ class ProfileViewModel(
         initialValue = emptyList()
     )
 
+    fun clearError() {
+        _errorMessage.value = null
+    }
+
     fun updateDisplayName(newName: String, onComplete: () -> Unit = {}) {
+        if (_isBusy.value) return
         viewModelScope.launch {
+            _errorMessage.value = null
             _isBusy.value = true
-            val result = updateUserProfileUseCase.updateName(newName)
-            _isBusy.value = false
+            val result = try {
+                updateUserProfileUseCase.updateName(newName)
+            } finally {
+                _isBusy.value = false
+            }
             if (result.isSuccess) {
                 onComplete()
             } else {
@@ -81,33 +92,55 @@ class ProfileViewModel(
     }
 
     fun updateAvatar(uri: Uri) {
+        if (_isBusy.value) return
         viewModelScope.launch {
+            _errorMessage.value = null
             _isBusy.value = true
-            updateUserProfileUseCase.updateAvatar(uri.toString())
-            _isBusy.value = false
+            val result = try {
+                updateUserProfileUseCase.updateAvatar(uri.toString())
+            } finally {
+                _isBusy.value = false
+            }
+            if (result.isFailure) {
+                _errorMessage.value = result.exceptionOrNull()?.message
+            }
         }
     }
 
     fun removeAvatar() {
+        if (_isBusy.value) return
         viewModelScope.launch {
+            _errorMessage.value = null
             _isBusy.value = true
-            updateUserProfileUseCase.updateAvatar(null)
-            _isBusy.value = false
+            val result = try {
+                updateUserProfileUseCase.updateAvatar(null)
+            } finally {
+                _isBusy.value = false
+            }
+            if (result.isFailure) {
+                _errorMessage.value = result.exceptionOrNull()?.message
+            }
         }
     }
 
     fun deleteIssue(ticketId: String, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
+            _errorMessage.value = null
             issueRepository.deleteIssue(ticketId)
             onComplete()
         }
     }
 
     fun editIssue(ticketId: String, title: String, description: String?, locationName: String?, onComplete: () -> Unit = {}) {
+        if (_isBusy.value) return
         viewModelScope.launch {
+            _errorMessage.value = null
             _isBusy.value = true
-            val result = issueRepository.editIssue(ticketId, title, description, locationName)
-            _isBusy.value = false
+            val result = try {
+                issueRepository.editIssue(ticketId, title, description, locationName)
+            } finally {
+                _isBusy.value = false
+            }
             if (result.isSuccess) {
                 onComplete()
             } else {
@@ -117,20 +150,43 @@ class ProfileViewModel(
     }
 
     fun setUserAdminStatus(targetUid: String, makeAdmin: Boolean, onComplete: (Result<Unit>) -> Unit = {}) {
+        if (_isBusy.value) return
         viewModelScope.launch {
+            _errorMessage.value = null
             _isBusy.value = true
-            val result = runCatching {
-                val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                db.collection("users").document(targetUid)
-                    .set(mapOf("isAdmin" to makeAdmin), com.google.firebase.firestore.SetOptions.merge())
-                    .await()
-                Unit
+            val result = try {
+                runCatching {
+                    val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    db.collection("users").document(targetUid)
+                        .set(mapOf("isAdmin" to makeAdmin), com.google.firebase.firestore.SetOptions.merge())
+                        .await()
+                    Unit
+                }
+            } finally {
+                _isBusy.value = false
             }
-            _isBusy.value = false
             if (result.isFailure) {
                 _errorMessage.value = result.exceptionOrNull()?.message
             }
             onComplete(result)
+        }
+    }
+
+    fun deleteAccount(onComplete: () -> Unit = {}) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _errorMessage.value = null
+            _isBusy.value = true
+            val result = try {
+                authRepository?.deleteAccount() ?: Result.failure(IllegalStateException("Auth repository unavailable"))
+            } finally {
+                _isBusy.value = false
+            }
+            if (result.isSuccess) {
+                onComplete()
+            } else {
+                _errorMessage.value = result.exceptionOrNull()?.message
+            }
         }
     }
 

@@ -56,17 +56,31 @@ import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.svce.issuegram.R
+import com.svce.issuegram.ui.motion.rememberReducedMotion
 
 @Composable
 fun LoginScreen(modifier: Modifier = Modifier, isSigningIn: Boolean = false, onGoogleSignIn: () -> Unit = {}) {
+    val reducedMotion = rememberReducedMotion()
     val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.woman_tracking_on_phone))
-    val progress by animateLottieCompositionAsState(
+    val lottieProgress = animateLottieCompositionAsState(
         composition = composition,
+        isPlaying = !reducedMotion,
         iterations = LottieConstants.IterateForever
     )
 
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val glowBrush = remember(primaryColor) {
+        Brush.radialGradient(
+            colors = listOf(
+                primaryColor.copy(alpha = 0.16f),
+                primaryColor.copy(alpha = 0.05f),
+                Color.Transparent
+            )
+        )
+    }
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -127,13 +141,7 @@ fun LoginScreen(modifier: Modifier = Modifier, isSigningIn: Boolean = false, onG
                     modifier = Modifier
                         .size(300.dp)
                         .background(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.05f),
-                                    Color.Transparent
-                                )
-                            ),
+                            brush = glowBrush,
                             shape = CircleShape
                         )
                 )
@@ -152,7 +160,7 @@ fun LoginScreen(modifier: Modifier = Modifier, isSigningIn: Boolean = false, onG
                     ) {
                         LottieAnimation(
                             composition = composition,
-                            progress = { progress },
+                            progress = { lottieProgress.value },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(vertical = 8.dp)

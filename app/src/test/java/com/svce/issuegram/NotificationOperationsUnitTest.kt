@@ -53,6 +53,11 @@ class NotificationOperationsUnitTest {
             notificationsFlow.value = notificationsFlow.value.map { it.copy(isUnread = false) }
             return Result.success(Unit)
         }
+
+        override suspend fun clearAllNotifications(): Result<Unit> {
+            notificationsFlow.value = emptyList()
+            return Result.success(Unit)
+        }
     }
 
     private lateinit var viewModel: AlertsViewModel
@@ -63,7 +68,8 @@ class NotificationOperationsUnitTest {
         markAllAsReadCount = 0
         viewModel = AlertsViewModel(
             getNotificationsUseCase = GetNotificationsUseCase(fakeNotificationRepository),
-            markNotificationsAsReadUseCase = MarkNotificationsAsReadUseCase(fakeNotificationRepository)
+            markNotificationsAsReadUseCase = MarkNotificationsAsReadUseCase(fakeNotificationRepository),
+            notificationRepository = fakeNotificationRepository
         )
     }
 
@@ -118,6 +124,25 @@ class NotificationOperationsUnitTest {
         assertEquals(1, markAllAsReadCount)
         assertFalse("All notifications should now be marked read", viewModel.uiState.value.notifications.any { it.isUnread })
 
+        collectJob.cancel()
+    }
+
+    @Test
+    fun testClearAllNotifications_emptiesList() = runTest {
+        val collectJob = backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        notificationsFlow.value = listOf(
+            createNotification("notif_1", "IG-1", "Tree branch", isUnread = true),
+            createNotification("notif_2", "IG-2", "Graffiti cleaned", isUnread = false)
+        )
+        advanceUntilIdle()
+        assertEquals(2, viewModel.uiState.value.notifications.size)
+
+        viewModel.clearAllNotifications()
+        advanceUntilIdle()
+
+        assertTrue("All notifications should be cleared", viewModel.uiState.value.notifications.isEmpty())
         collectJob.cancel()
     }
 

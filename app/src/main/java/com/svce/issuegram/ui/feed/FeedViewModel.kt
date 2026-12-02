@@ -1,5 +1,6 @@
 package com.svce.issuegram.ui.feed
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.svce.issuegram.data.model.Issue
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@Immutable
 data class FeedUiState(
     val issues: List<Issue> = emptyList(),
     val currentUser: User? = null,
@@ -54,6 +56,7 @@ class FeedViewModel(
     )
 
     fun refresh() {
+        if (_isRefreshing.value) return
         viewModelScope.launch {
             _isRefreshing.value = true
             try {

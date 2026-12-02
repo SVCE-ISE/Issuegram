@@ -1,6 +1,7 @@
 package com.svce.issuegram.ui.theme
 
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalTonalElevationEnabled
@@ -13,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.svce.issuegram.ui.motion.LocalReducedMotion
 
 /**
  * The Issuegram theme, built on Material 3 Expressive.
@@ -47,8 +49,14 @@ fun IssuegramTheme(
     }
     val amoled = darkTheme && amoledBlack
     val colorScheme = remember(base, amoled) { if (amoled) base.toAmoledBlack() else base }
+    val reducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+    }
     CompositionLocalProvider(
         LocalExtendedColors provides if (darkTheme) ExpressiveDarkExtended else ExpressiveLightExtended,
+        LocalReducedMotion provides reducedMotion,
         // Tonal elevation would paint grey back over a true-black page.
         LocalTonalElevationEnabled provides !amoled
     ) {

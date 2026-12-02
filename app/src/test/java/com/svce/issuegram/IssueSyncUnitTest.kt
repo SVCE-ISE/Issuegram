@@ -251,12 +251,12 @@ class IssueSyncUnitTest {
     @Test
     fun testReporterDisplayName_resolvesProperNameOverEmailHandle() {
         val resolved = com.svce.issuegram.domain.resolveReporterDisplayName(
-            authorName = "praveenzalaki200",
-            authorUsername = "praveenzalaki200",
+            authorName = "jane_doe200",
+            authorUsername = "jane_doe200",
             authorId = "user_123",
             currentFirebaseUser = null
         )
 
-        assertEquals("Praveen Zalaki", resolved)
+        assertEquals("Jane Doe", resolved)
     }
 }
