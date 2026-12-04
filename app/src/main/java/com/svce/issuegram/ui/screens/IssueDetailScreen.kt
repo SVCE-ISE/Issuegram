@@ -723,8 +723,13 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                                 size = 6.dp
                             )
                         }
+                        val stepLabel = if (isCurrent && currentStatus == com.svce.issuegram.data.model.IssueStatus.Reopened) {
+                            stringResource(com.svce.issuegram.data.model.IssueStatus.Reopened.labelRes)
+                        } else {
+                            stringResource(event.status.labelRes)
+                        }
                         Text(
-                            text = stringResource(event.status.labelRes),
+                            text = stepLabel,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (isFuture) {
@@ -761,6 +766,40 @@ private fun AdminStatusAdvanceSection(
 ) {
     val nextStatus = remember(currentStatus) { currentStatus.nextLinearStatus() }
     val currentStep = currentStatus.timelineIndex.coerceIn(0, TOTAL_STATUS_STEPS - 1) + 1
+    var confirmingResolve by remember { mutableStateOf(false) }
+
+    if (confirmingResolve && nextStatus == com.svce.issuegram.data.model.IssueStatus.Resolved) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!isUpdating) confirmingResolve = false },
+            title = { Text("Mark report as Resolved?") },
+            text = {
+                Text(
+                    text = "Resolving permanently locks this report's timeline and notifies the reporter. This cannot be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmingResolve = false
+                        onAdvance(nextStatus)
+                    },
+                    enabled = !isUpdating
+                ) {
+                    Text("Mark Resolved", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmingResolve = false },
+                    enabled = !isUpdating
+                ) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -810,7 +849,13 @@ private fun AdminStatusAdvanceSection(
 
         if (nextStatus != null) {
             Button(
-                onClick = { onAdvance(nextStatus) },
+                onClick = {
+                    if (nextStatus == com.svce.issuegram.data.model.IssueStatus.Resolved) {
+                        confirmingResolve = true
+                    } else {
+                        onAdvance(nextStatus)
+                    }
+                },
                 enabled = !isUpdating,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -925,10 +970,18 @@ private fun IssueRepliesSection(
     var draftMessage by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
 
-    // Chat perspective: the admin side sits on the right for admins, the reporter side on the right otherwise,
-    // so an admin/reporter conversation always reads like a two-sided chat.
-    val items = remember(replies, isAdmin) {
-        buildChatItems(replies) { reply -> if (isAdmin) reply.isAdmin else !reply.isAdmin }
+    // Align messages by actual senderId when signed in so multi-admin threads and role changes
+    // always keep the viewer's own messages on the right and everyone else's on the left.
+    val items = remember(replies, currentUserId, isAdmin) {
+        buildChatItems(replies) { reply ->
+            if (!currentUserId.isNullOrBlank()) {
+                reply.senderId == currentUserId
+            } else if (isAdmin) {
+                reply.isAdmin
+            } else {
+                !reply.isAdmin
+            }
+        }
     }
     val hiddenCount = (items.size - CHAT_INITIAL_VISIBLE).coerceAtLeast(0)
     val visibleItems = if (showAll || hiddenCount == 0) items else items.takeLast(CHAT_INITIAL_VISIBLE)

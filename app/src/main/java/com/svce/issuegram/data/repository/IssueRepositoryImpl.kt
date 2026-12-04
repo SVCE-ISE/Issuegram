@@ -198,20 +198,29 @@ class IssueRepositoryImpl(
             )
         }
         val updatedIssue = localDataSource.updateStatus(ticketId, status)
-        val milestones = updatedIssue?.milestones ?: emptyList()
-        if (updatedIssue != null) {
-            fetchedByIdCache.update { if (key in it) it + (key to updatedIssue) else it }
+        // Always build full milestones even when the issue lives only in fetchedByIdCache (outside top-50 feed)
+        val milestones = updatedIssue?.milestones
+            ?: currentIssue?.let { IssueLocalDataSource.buildAdvancedMilestones(it, status) }
+            ?: emptyList()
+        val optimisticTarget = updatedIssue ?: currentIssue?.copy(status = status, milestones = milestones)
+        if (optimisticTarget != null && key in fetchedByIdCache.value) {
+            fetchedByIdCache.update { it + (key to optimisticTarget) }
         }
         val result = remoteDataSource.updateStatus(ticketId, status, milestones)
         if (result.isFailure && currentIssue != null) {
-            // Roll back the optimistic local advance so the timeline never shows an unsaved status
-            localDataSource.updateIssue(currentIssue)
-            fetchedByIdCache.update { if (key in it) it + (key to currentIssue) else it }
-        } else if (result.isSuccess && updatedIssue == null && currentIssue != null) {
-            val refreshed = runCatching { remoteDataSource.fetchIssueById(ticketId) }.getOrNull()
-            if (refreshed != null) {
-                fetchedByIdCache.update { it + (key to refreshed) }
+            // Re-fetch authoritative remote state on conflict so we never overwrite a newer concurrent
+            // admin transition with our stale pre-advance snapshot.
+            val authoritative = runCatching { remoteDataSource.fetchIssueById(ticketId) }.getOrNull()
+            val fallbackIssue = authoritative ?: currentIssue
+            val latestLocal = localDataSource.getIssue(ticketId)
+            if (authoritative != null || latestLocal?.status == status) {
+                localDataSource.updateIssue(fallbackIssue)
             }
+            if (key in fetchedByIdCache.value) {
+                fetchedByIdCache.update { it + (key to fallbackIssue) }
+            }
+        } else if (result.isSuccess && updatedIssue == null && optimisticTarget != null) {
+            fetchedByIdCache.update { it + (key to optimisticTarget) }
         }
         return result
     }

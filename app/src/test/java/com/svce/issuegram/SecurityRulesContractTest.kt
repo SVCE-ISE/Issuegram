@@ -62,8 +62,33 @@ class SecurityRulesContractTest {
                 rules.contains("statusStep(request.resource.data.status) == statusStep(resource.data.status) + 1")
         )
         assertTrue(
-            "Users must be allowed to delete their own profile document during account deletion",
+            "Users must be allowed to delete only their own profile document during account deletion",
+            rules.contains("allow delete: if isSignedIn() && request.auth.uid == userId;")
+        )
+        assertFalse(
+            "Promoted admins must not be allowed to delete other users' documents",
             rules.contains("allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);")
+        )
+        assertTrue(
+            "Only the Owner may create a user document with the isAdmin flag",
+            rules.contains("(isOwner() && isValidAdminFlagCreate(request.resource.data))")
+        )
+        assertFalse(
+            "Promoted admins must not be able to create user documents with isAdmin",
+            rules.contains("(isOwner() || isAdmin()) && isValidAdminFlagCreate")
+        )
+        assertTrue(
+            "Only the Owner may update the isAdmin flag on user documents",
+            rules.contains("(isOwner() && isValidAdminFlagUpdate(request.resource.data, resource.data))")
+        )
+        assertFalse(
+            "Promoted admins must not have unrestricted update access to user documents",
+            rules.contains("(isAdmin() && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin is bool))")
+        )
+        val usersBlock = rules.substringAfter("match /users/{userId} {").substringBefore("\n    }")
+        assertFalse(
+            "match /users/{userId} must not grant any permissions to promoted isAdmin() users",
+            usersBlock.contains("isAdmin()")
         )
     }
 

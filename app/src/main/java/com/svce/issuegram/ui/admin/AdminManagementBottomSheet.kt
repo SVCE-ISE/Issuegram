@@ -46,6 +46,7 @@ fun AdminManagementBottomSheet(
     viewModel: AdminViewModel,
     onDismissRequest: () -> Unit,
     sheetState: SheetState,
+    currentUid: String? = null,
     modifier: Modifier = Modifier
 ) {
     var adminTargetUid by remember { mutableStateOf("") }
@@ -54,9 +55,11 @@ fun AdminManagementBottomSheet(
     val failedText = stringResource(R.string.action_failed)
     val demotedToastTemplate = stringResource(R.string.admin_demoted_toast, "%1\$s")
     val promotedToastTemplate = stringResource(R.string.admin_promoted_toast, "%1\$s")
+    val trimmedUid = adminTargetUid.trim()
+    val isSelf = !currentUid.isNullOrBlank() && trimmedUid == currentUid
 
     ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { if (!isBusy) onDismissRequest() },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier
@@ -96,8 +99,14 @@ fun AdminManagementBottomSheet(
             OutlinedTextField(
                 value = adminTargetUid,
                 onValueChange = { adminTargetUid = it.trim() },
+                enabled = !isBusy,
                 label = { Text(stringResource(R.string.admin_target_uid_label)) },
                 placeholder = { Text(stringResource(R.string.admin_target_uid_placeholder)) },
+                supportingText = if (isSelf) {
+                    { Text("Self-demotion is disabled to protect Owner access.") }
+                } else {
+                    null
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -108,8 +117,8 @@ fun AdminManagementBottomSheet(
             ) {
                 FilledTonalButton(
                     onClick = {
-                        val uid = adminTargetUid.trim()
-                        viewModel.setAdminStatus(uid, isAdmin = false) { result ->
+                        val uid = trimmedUid
+                        viewModel.setAdminStatus(uid, isAdmin = false, currentUid = currentUid) { result ->
                             result.onSuccess {
                                 Toast.makeText(sheetContext, String.format(demotedToastTemplate, uid), Toast.LENGTH_SHORT).show()
                                 adminTargetUid = ""
@@ -119,7 +128,7 @@ fun AdminManagementBottomSheet(
                             }
                         }
                     },
-                    enabled = !isBusy,
+                    enabled = !isBusy && trimmedUid.isNotEmpty() && !isSelf,
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -138,8 +147,8 @@ fun AdminManagementBottomSheet(
 
                 Button(
                     onClick = {
-                        val uid = adminTargetUid.trim()
-                        viewModel.setAdminStatus(uid, isAdmin = true) { result ->
+                        val uid = trimmedUid
+                        viewModel.setAdminStatus(uid, isAdmin = true, currentUid = currentUid) { result ->
                             result.onSuccess {
                                 Toast.makeText(sheetContext, String.format(promotedToastTemplate, uid), Toast.LENGTH_SHORT).show()
                                 adminTargetUid = ""
@@ -149,7 +158,7 @@ fun AdminManagementBottomSheet(
                             }
                         }
                     },
-                    enabled = !isBusy,
+                    enabled = !isBusy && trimmedUid.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary

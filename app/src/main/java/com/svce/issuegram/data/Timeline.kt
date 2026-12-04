@@ -53,17 +53,17 @@ fun Issue.timeline(): List<TimelineEvent> {
             index == 0 -> {
                 completedMilestonesMap[IssueStatus.Open] ?: createdAt
             }
+            // Future uncompleted step (including post-Reopened future steps): strictly null
+            index > activeIndex -> {
+                null
+            }
             // Step is explicitly marked as completed with a recorded timestamp
             completedMilestonesMap.containsKey(stepStatus) -> {
                 completedMilestonesMap[stepStatus]
             }
             // Step is at or prior to active status but lacked milestone map entry: fallback to createdAt
-            index <= activeIndex && index != 0 -> {
-                createdAt
-            }
-            // Future uncompleted step: strictly null (display empty)
             else -> {
-                null
+                createdAt
             }
         }
         TimelineEvent(stepStatus, eventTime)

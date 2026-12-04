@@ -59,7 +59,7 @@ object SystemNotificationHelper {
         )
 
         val isReply = kind.equals("Reply", ignoreCase = true)
-        val statusName = status.name
+        val statusName = context.getString(status.labelRes)
         val detail = milestoneTitle?.takeIf { it.isNotBlank() }
             ?: context.getString(R.string.notif_default_milestone)
 

@@ -65,30 +65,26 @@ functions.cloudEvent("sendIssueStatusPush", async (cloudEvent) => {
       : detail;
 
   try {
+    // High-priority data-only FCM message so Android ALWAYS invokes
+    // IssuegramMessagingService.onMessageReceived() (even when backgrounded/killed),
+    // enforcing signed-in user / actorId / targetUserId checks and proper status formatting.
     const messageId = await getMessaging().send({
       token: fcmToken,
-      notification: {
-        title,
-        body,
-      },
       android: {
         priority: "high",
         ttl: 3600 * 1000,
-        notification: {
-          channelId: "civic_status_updates",
-          priority: "high",
-          sound: "default",
-          tag: notifId || ticketId || undefined,
-        },
       },
       data: {
         notifId,
         kind,
         ticketId,
         status: rawStatus,
+        statusLabel,
         userId: String(data.userId || ""),
         actorId: String(data.actorId || ""),
         issueTitle,
+        title,
+        body,
         message: detail,
       },
     });
@@ -97,10 +93,11 @@ functions.cloudEvent("sendIssueStatusPush", async (cloudEvent) => {
     const code = err?.code || "";
     if (
       code === "messaging/registration-token-not-registered" ||
-      code === "messaging/invalid-registration-token"
+      code === "messaging/invalid-registration-token" ||
+      code === "messaging/invalid-argument"
     ) {
       await userRef.update({ fcmToken: FieldValue.delete() }).catch(() => {});
-      console.log(`Removed stale fcmToken for user ${data.userId}`);
+      console.log(`Removed invalid/stale fcmToken (${code}) for user ${data.userId}`);
     } else {
       console.error("Failed to send FCM push:", err);
       throw err;

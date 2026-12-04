@@ -274,7 +274,7 @@ class FirestoreNotificationRemoteDataSource(
     }
 
     companion object {
-        private const val NOTIFICATION_QUERY_LIMIT = 50L
+        private const val NOTIFICATION_QUERY_LIMIT = 200L
         private const val FALLBACK_ISSUES_LIMIT = 20L
         private const val FIRESTORE_BATCH_CHUNK_SIZE = 450
     }

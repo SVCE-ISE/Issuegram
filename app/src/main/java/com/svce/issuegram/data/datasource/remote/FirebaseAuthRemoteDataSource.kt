@@ -43,6 +43,9 @@ class FirebaseAuthRemoteDataSource(
     @Volatile
     private var cachedIsAdmin: Boolean = false
 
+    @Volatile
+    private var cachedUid: String? = null
+
     override fun observeAuthState(): Flow<User?> = callbackFlow {
         var firestoreListener: ListenerRegistration? = null
 
@@ -53,15 +56,22 @@ class FirebaseAuthRemoteDataSource(
 
             if (user == null) {
                 cachedIsAdmin = false
+                cachedUid = null
                 trySend(null)
             } else {
-                cachedIsAdmin = false
+                val knownAdminForUser = if (cachedUid == user.uid) cachedIsAdmin else false
+                cachedUid = user.uid
+                cachedIsAdmin = knownAdminForUser
                 firestoreListener = firestore.collection("users").document(user.uid)
                     .addSnapshotListener { snapshot, error ->
-                        if (error != null) return@addSnapshotListener
                         val activeUser = auth.currentUser ?: return@addSnapshotListener
                         if (activeUser.uid != user.uid) return@addSnapshotListener
+                        if (error != null) {
+                            trySend(UserMapper.toDomain(activeUser, isAdmin = cachedIsAdmin))
+                            return@addSnapshotListener
+                        }
                         val isAdmin = snapshot?.getBoolean("isAdmin") == true
+                        cachedUid = activeUser.uid
                         cachedIsAdmin = isAdmin
                         val baseUser = UserMapper.toDomain(activeUser, isAdmin = isAdmin) ?: return@addSnapshotListener
                         val remoteName = snapshot?.getString("displayName")?.takeIf { it.isNotBlank() }
@@ -75,7 +85,11 @@ class FirebaseAuthRemoteDataSource(
                             )
                         )
                     }
-                trySend(UserMapper.toDomain(user, isAdmin = false))
+                // Only emit immediately if we already know this user's cached admin flag;
+                // otherwise wait for the initial users/{uid} snapshot so admins never flash citizen UI.
+                if (knownAdminForUser) {
+                    trySend(UserMapper.toDomain(user, isAdmin = true))
+                }
             }
         }
         auth.addAuthStateListener(authListener)
@@ -239,15 +253,19 @@ class FirebaseAuthRemoteDataSource(
     override suspend fun deleteAccount() {
         val user = auth.currentUser ?: return
         val uid = user.uid
+        // Guard against stale sessions BEFORE deleting users/{uid} so admins and citizens
+        // never lose their Firestore profile doc when Firebase Auth requires a recent login.
+        val lastSignInMs = user.metadata?.lastSignInTimestamp ?: 0L
+        if (lastSignInMs > 0L && System.currentTimeMillis() - lastSignInMs > RECENT_LOGIN_WINDOW_MS) {
+            throw IllegalStateException("Please sign out and sign back in before deleting your account.")
+        }
+
         val userDocRef = firestore.collection("users").document(uid)
         val backupProfile = runCatching { userDocRef.get().await().data }.getOrNull()
         val wasAdmin = backupProfile?.get("isAdmin") == true
 
-        // Delete Firestore profile while still authenticated (rules allow self-delete).
-        // Skip pre-deleting if user is an admin so a failed recent-login check can't drop isAdmin.
-        if (!wasAdmin) {
-            runCatching { userDocRef.delete().await() }
-        }
+        // Delete Firestore profile (including fcmToken and isAdmin) while still authenticated.
+        runCatching { userDocRef.delete().await() }
         try {
             user.delete().await()
         } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
@@ -268,11 +286,13 @@ class FirebaseAuthRemoteDataSource(
             throw e
         }
         cachedIsAdmin = false
+        cachedUid = null
     }
 
     override fun signOut() {
         val uid = auth.currentUser?.uid
         cachedIsAdmin = false
+        cachedUid = null
         if (uid.isNullOrBlank()) {
             auth.signOut()
             return
@@ -292,6 +312,7 @@ class FirebaseAuthRemoteDataSource(
     companion object {
         private val signOutScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private const val SIGN_OUT_FCM_CLEANUP_TIMEOUT_MS = 3_000L
+        private const val RECENT_LOGIN_WINDOW_MS = 4 * 60 * 1000L
         private const val MAX_AVATAR_DIMENSION_PX = 512
         private const val AVATAR_JPEG_QUALITY = 85
         private const val MAX_INLINE_AVATAR_BYTES = 64 * 1024

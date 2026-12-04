@@ -31,7 +31,9 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AssignmentTurnedIn
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -118,6 +120,8 @@ fun ProfileScreen(
     moderationFlags: List<IssueFlagDto> = emptyList(),
     onReviewFlag: (Long, String) -> Unit = { _, _ -> },
     bottomBarPadding: Dp = 0.dp,
+    canOpenAdminPanel: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
     onSignOut: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
@@ -180,6 +184,21 @@ fun ProfileScreen(
             }
         }
     }
+    val adminAllIssues = remember(allIssues, vmAllIssues) {
+        if (allIssues.isNotEmpty()) {
+            allIssues
+        } else {
+            vmAllIssues.mapIndexed { idx, it ->
+                com.svce.issuegram.data.mapper.IssueMapper.toCivicDto(
+                    issue = it,
+                    id = idx.toLong() + 1,
+                    authorId = it.reporterId.ifBlank { it.authorId.orEmpty() },
+                    authorUsername = it.authorUsername ?: it.authorName
+                )
+            }
+        }
+    }
+    val displayedIssues = if (isAdminEffective) adminAllIssues else userPostedIssues
     var issueToEdit by remember { mutableStateOf<CivicIssueDto?>(null) }
     var issueToDelete by remember { mutableStateOf<CivicIssueDto?>(null) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
@@ -217,7 +236,11 @@ fun ProfileScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = stringResource(R.string.profile_delete_account_body),
+                        text = if (canOpenAdminPanel) {
+                            "Warning: deleting the Owner account permanently forfeits Admin Management Panel access and signs you out."
+                        } else {
+                            stringResource(R.string.profile_delete_account_body)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -740,40 +763,43 @@ fun ProfileScreen(
         }
 
         if (isAdminEffective) {
-            // ADMIN VIEW: Single-pass status counts for Open, Acknowledged, Assigned, Resolved
+            // ADMIN VIEW: Accurate 5-stage status counts (Open, Acknowledged, Assigned, In Progress, Resolved)
             val adminCounts = remember(allIssues, vmAllIssues) {
                 var open = 0
                 var acknowledged = 0
                 var assigned = 0
+                var inProgress = 0
                 var resolved = 0
                 if (allIssues.isNotEmpty()) {
                     for (issue in allIssues) {
-                        when {
-                            issue.status.equals("OPEN", ignoreCase = true) -> open++
-                            issue.status.equals("ACKNOWLEDGED", ignoreCase = true) -> acknowledged++
-                            issue.status.equals("ASSIGNED", ignoreCase = true) ||
-                                issue.status.equals("IN_PROGRESS", ignoreCase = true) -> assigned++
-                            issue.status.equals("RESOLVED", ignoreCase = true) || issue.isResolved -> resolved++
+                        when (issue.status.trim().uppercase(java.util.Locale.US)) {
+                            "OPEN" -> open++
+                            "ACKNOWLEDGED", "REOPENED" -> acknowledged++
+                            "ASSIGNED" -> assigned++
+                            "IN_PROGRESS", "INPROGRESS" -> inProgress++
+                            "RESOLVED" -> resolved++
+                            else -> if (issue.isResolved) resolved++ else open++
                         }
                     }
                 } else {
                     for (issue in vmAllIssues) {
                         when (issue.status) {
                             com.svce.issuegram.data.model.IssueStatus.Open -> open++
-                            com.svce.issuegram.data.model.IssueStatus.Acknowledged -> acknowledged++
-                            com.svce.issuegram.data.model.IssueStatus.Assigned,
-                            com.svce.issuegram.data.model.IssueStatus.InProgress -> assigned++
+                            com.svce.issuegram.data.model.IssueStatus.Acknowledged,
+                            com.svce.issuegram.data.model.IssueStatus.Reopened -> acknowledged++
+                            com.svce.issuegram.data.model.IssueStatus.Assigned -> assigned++
+                            com.svce.issuegram.data.model.IssueStatus.InProgress -> inProgress++
                             com.svce.issuegram.data.model.IssueStatus.Resolved -> resolved++
-                            com.svce.issuegram.data.model.IssueStatus.Reopened -> open++
                         }
                     }
                 }
-                intArrayOf(open, acknowledged, assigned, resolved)
+                intArrayOf(open, acknowledged, assigned, inProgress, resolved)
             }
             val openCount = adminCounts[0]
             val acknowledgedCount = adminCounts[1]
             val assignedCount = adminCounts[2]
-            val resolvedCount = adminCounts[3]
+            val inProgressCount = adminCounts[3]
+            val resolvedCount = adminCounts[4]
 
             Column(
                 modifier = Modifier
@@ -804,7 +830,7 @@ fun ProfileScreen(
                     )
                 }
 
-                // Row 2: Assigned & Resolved
+                // Row 2: Assigned & In Progress
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -819,16 +845,26 @@ fun ProfileScreen(
                     )
                     AdminStatusMetricCard(
                         modifier = Modifier.weight(1f),
-                        count = resolvedCount,
-                        label = stringResource(R.string.status_resolved),
-                        icon = Icons.Outlined.CheckCircle,
-                        iconTint = Expressive.extendedColors.onPositiveContainer,
-                        iconBg = Expressive.extendedColors.positiveContainer
+                        count = inProgressCount,
+                        label = stringResource(R.string.status_in_progress),
+                        icon = Icons.Outlined.Build,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        iconBg = MaterialTheme.colorScheme.primaryContainer
                     )
                 }
+
+                // Row 3: Resolved
+                AdminStatusMetricCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    count = resolvedCount,
+                    label = stringResource(R.string.status_resolved),
+                    icon = Icons.Outlined.CheckCircle,
+                    iconTint = Expressive.extendedColors.onPositiveContainer,
+                    iconBg = Expressive.extendedColors.positiveContainer
+                )
             }
         } else {
-            // NORMAL USER VIEW: Reported & Solved metrics + Posted Issues List
+            // NORMAL USER VIEW: Reported & Solved metrics
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -949,53 +985,63 @@ fun ProfileScreen(
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-            // 4. List Items Section: All Posted Issues by User (Minimalist Segmented List)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        // 4. List Items Section: All Civic Reports (Admin) or Posted Issues (Citizen)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (isAdminEffective) {
+                    "All Civic Reports"
+                } else {
+                    stringResource(R.string.profile_posted_issues_title)
+                },
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp
+                ),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "${displayedIssues.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Segmented List Item Stack
+        if (displayedIssues.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = stringResource(R.string.profile_posted_issues_title),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${userPostedIssues.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Segmented List Item Stack
-            if (userPostedIssues.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp, horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp, horizontal = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.profile_empty_posted),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Text(
+                        text = if (isAdminEffective) {
+                            "No civic reports yet."
+                        } else {
+                            stringResource(R.string.profile_empty_posted)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!isAdminEffective) {
                         TextButton(onClick = onCreate) {
                             Text(
                                 text = stringResource(R.string.profile_report_issue),
@@ -1004,256 +1050,256 @@ fun ProfileScreen(
                         }
                     }
                 }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    userPostedIssues.forEachIndexed { index, issue ->
-                        key(issue.ticketCode) {
-                            val itemShape = when {
-                                userPostedIssues.size == 1 -> RoundedCornerShape(16.dp)
-                                index == 0 -> IssuegramShapeDefaults.topListItemShape
-                                index == userPostedIssues.size - 1 -> IssuegramShapeDefaults.bottomListItemShape
-                                else -> IssuegramShapeDefaults.middleListItemShape
-                            }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                displayedIssues.forEachIndexed { index, issue ->
+                    key(issue.ticketCode) {
+                        val itemShape = when {
+                            displayedIssues.size == 1 -> RoundedCornerShape(16.dp)
+                            index == 0 -> IssuegramShapeDefaults.topListItemShape
+                            index == displayedIssues.size - 1 -> IssuegramShapeDefaults.bottomListItemShape
+                            else -> IssuegramShapeDefaults.middleListItemShape
+                        }
 
-                            val dismissState = rememberSwipeToDismissBoxState(
-                                confirmValueChange = { value ->
-                                    when (value) {
-                                        SwipeToDismissBoxValue.StartToEnd -> {
-                                            issueToEdit = issue
-                                            false
-                                        }
-                                        SwipeToDismissBoxValue.EndToStart -> {
-                                            issueToDelete = issue
-                                            false
-                                        }
-                                        SwipeToDismissBoxValue.Settled -> false
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                when (value) {
+                                    SwipeToDismissBoxValue.StartToEnd -> {
+                                        issueToEdit = issue
+                                        false
                                     }
+                                    SwipeToDismissBoxValue.EndToStart -> {
+                                        issueToDelete = issue
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.Settled -> false
                                 }
-                            )
-
-                            val timestampLabel = remember(issue.createdAt) {
-                                com.svce.issuegram.domain.displayTime(issue.createdAt)
                             }
-                            val thumbRef = issue.mediaUrls.firstOrNull()
+                        )
 
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = true,
-                                enableDismissFromEndToStart = true,
-                                backgroundContent = {
-                                    val direction = dismissState.dismissDirection
-                                    val color = when (direction) {
-                                        SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
-                                        SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
-                                        SwipeToDismissBoxValue.Settled -> Color.Transparent
-                                    }
-                                    val alignment = when (direction) {
-                                        SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                                        SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
-                                        SwipeToDismissBoxValue.Settled -> Alignment.Center
-                                    }
-                                    val tint = when (direction) {
-                                        SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.onErrorContainer
-                                        SwipeToDismissBoxValue.Settled -> Color.Transparent
-                                    }
+                        val timestampLabel = remember(issue.createdAt) {
+                            com.svce.issuegram.domain.displayTime(issue.createdAt)
+                        }
+                        val thumbRef = issue.mediaUrls.firstOrNull()
 
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(itemShape)
-                                            .background(color)
-                                            .padding(horizontal = 20.dp),
-                                        contentAlignment = alignment
-                                    ) {
-                                        when (direction) {
-                                            SwipeToDismissBoxValue.StartToEnd -> {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Edit,
-                                                        contentDescription = stringResource(R.string.btn_edit),
-                                                        tint = tint,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                    Text(
-                                                        text = stringResource(R.string.btn_edit),
-                                                        color = tint,
-                                                        fontWeight = FontWeight.Bold,
-                                                        style = MaterialTheme.typography.labelLarge
-                                                    )
-                                                }
-                                            }
-                                            SwipeToDismissBoxValue.EndToStart -> {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.btn_delete),
-                                                        color = tint,
-                                                        fontWeight = FontWeight.Bold,
-                                                        style = MaterialTheme.typography.labelLarge
-                                                    )
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Delete,
-                                                        contentDescription = stringResource(R.string.btn_delete),
-                                                        tint = tint,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                            }
-                                            else -> Unit
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .expressiveEntrance(index)
-                                    .clip(itemShape)
-                            ) {
-                                Card(
-                                    onClick = { onOpenIssue(issue) },
-                                    shape = itemShape,
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                                    ),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = true,
+                            enableDismissFromEndToStart = true,
+                            backgroundContent = {
+                                val direction = dismissState.dismissDirection
+                                val color = when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                                }
+                                val alignment = when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                                    SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                                    SwipeToDismissBoxValue.Settled -> Alignment.Center
+                                }
+                                val tint = when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.onErrorContainer
+                                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(itemShape)
+                                        .background(color)
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = alignment
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        // Issue Image Thumbnail
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                        ) {
-                                            IssuegramMediaImage(
-                                                mediaRef = thumbRef,
-                                                contentDescription = issue.title,
-                                                contentScale = ContentScale.Crop,
-                                                fallbackDrawableRes = R.drawable.image_placeholder,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-
-                                        // Spacious 3-line info stack: Title, Location, Quiet Status + ID + Time
-                                        val statusColor = if (issue.isResolved) {
-                                            Expressive.extendedColors.positive
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        }
-                                        val statusLabel = stringResource(profileIssueStatusLabelRes(issue.status, issue.isResolved))
-                                        val metaLine = remember(statusLabel, issue.ticketCode, timestampLabel) {
-                                            listOf(statusLabel, issue.ticketCode, timestampLabel)
-                                                .filter { it.isNotBlank() }
-                                                .joinToString(" · ")
-                                        }
-
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Text(
-                                                text = issue.title,
-                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 14.sp
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-
-                                            if (issue.locationName.isNotBlank()) {
-                                                Text(
-                                                    text = issue.locationName,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-
+                                    when (direction) {
+                                        SwipeToDismissBoxValue.StartToEnd -> {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .background(statusColor, CircleShape)
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Edit,
+                                                    contentDescription = stringResource(R.string.btn_edit),
+                                                    tint = tint,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                                 Text(
-                                                    text = metaLine,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    text = stringResource(R.string.btn_edit),
+                                                    color = tint,
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.labelLarge
                                                 )
                                             }
                                         }
-
-                                        // Clean trailing menu trigger for Edit / Delete
-                                        var menuExpanded by remember(issue.ticketCode) { mutableStateOf(false) }
-                                        Box {
-                                            IconButton(
-                                                onClick = { menuExpanded = true },
-                                                modifier = Modifier.size(40.dp)
+                                        SwipeToDismissBoxValue.EndToStart -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
+                                                Text(
+                                                    text = stringResource(R.string.btn_delete),
+                                                    color = tint,
+                                                    fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
                                                 Icon(
-                                                    imageVector = Icons.Outlined.MoreVert,
-                                                    contentDescription = stringResource(R.string.profile_post_actions),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                                    modifier = Modifier.size(18.dp)
+                                                    imageVector = Icons.Outlined.Delete,
+                                                    contentDescription = stringResource(R.string.btn_delete),
+                                                    tint = tint,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             }
-                                            DropdownMenu(
-                                                expanded = menuExpanded,
-                                                onDismissRequest = { menuExpanded = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text(stringResource(R.string.btn_edit)) },
-                                                    leadingIcon = {
-                                                        Icon(Icons.Outlined.Edit, contentDescription = null)
-                                                    },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        issueToEdit = issue
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            stringResource(R.string.btn_delete),
-                                                            color = MaterialTheme.colorScheme.error
-                                                        )
-                                                    },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            Icons.Outlined.Delete,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.error
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        issueToDelete = issue
-                                                    }
-                                                )
-                                            }
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .expressiveEntrance(index)
+                                .clip(itemShape)
+                        ) {
+                            Card(
+                                onClick = { onOpenIssue(issue) },
+                                shape = itemShape,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    // Issue Image Thumbnail
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    ) {
+                                        IssuegramMediaImage(
+                                            mediaRef = thumbRef,
+                                            contentDescription = issue.title,
+                                            contentScale = ContentScale.Crop,
+                                            fallbackDrawableRes = R.drawable.image_placeholder,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+
+                                    // Spacious 3-line info stack: Title, Location, Quiet Status + ID + Time
+                                    val statusColor = if (issue.isResolved) {
+                                        Expressive.extendedColors.positive
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                    val statusLabel = stringResource(profileIssueStatusLabelRes(issue.status, issue.isResolved))
+                                    val metaLine = remember(statusLabel, issue.ticketCode, timestampLabel) {
+                                        listOf(statusLabel, issue.ticketCode, timestampLabel)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · ")
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = issue.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+
+                                        if (issue.locationName.isNotBlank()) {
+                                            Text(
+                                                text = issue.locationName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .background(statusColor, CircleShape)
+                                            )
+                                            Text(
+                                                text = metaLine,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    // Clean trailing menu trigger for Edit / Delete
+                                    var menuExpanded by remember(issue.ticketCode) { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.MoreVert,
+                                                contentDescription = stringResource(R.string.profile_post_actions),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.btn_edit)) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.Edit, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    issueToEdit = issue
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(R.string.btn_delete),
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Outlined.Delete,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    issueToDelete = issue
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -1372,6 +1418,21 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (canOpenAdminPanel) {
+                    ProfileActionRow(
+                        icon = Icons.Outlined.AdminPanelSettings,
+                        label = stringResource(R.string.admin_panel_title),
+                        tint = MaterialTheme.colorScheme.primary,
+                        showChevron = true,
+                        enabled = !effectiveBusy,
+                        onClick = onOpenAdminPanel
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
                 ProfileActionRow(
                     icon = Icons.Outlined.Policy,
                     label = stringResource(R.string.profile_privacy_policy),

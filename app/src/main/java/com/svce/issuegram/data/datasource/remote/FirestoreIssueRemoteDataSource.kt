@@ -268,8 +268,20 @@ class FirestoreIssueRemoteDataSource(
     }
 
     override suspend fun deleteIssue(ticketId: String): Result<Unit> = try {
-        val cleanTicketId = ticketId.removePrefix("#")
-        issuesCollection.document(cleanTicketId).delete().await()
+        val cleanTicketId = ticketId.removePrefix("#").trim()
+        val docRef = issuesCollection.document(cleanTicketId)
+        // Best-effort cleanup of replies subcollection so deleted issues don't leave orphaned chats
+        runCatching {
+            val replies = docRef.collection("replies").get().await()
+            if (!replies.isEmpty) {
+                replies.documents.chunked(450).forEach { chunk ->
+                    val batch = firestore.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+        }
+        docRef.delete().await()
         Result.success(Unit)
     } catch (e: Exception) {
         Result.failure(e)

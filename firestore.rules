@@ -29,8 +29,8 @@ rules_version = '2';
 // Collection: users
 // Document ID: {userId} (Firebase Auth UID)
 // Fields:
-//   - isAdmin: bool (restricted; non-owner non-admins cannot set true or modify;
-//     app owner UID 2Ww4B6wIbcW3642LjCwJ9S27Z7I3 can always manage isAdmin)
+//   - isAdmin: bool (restricted; only app owner UID 2Ww4B6wIbcW3642LjCwJ9S27Z7I3
+//     can grant or modify isAdmin; users cannot self-escalate or modify other users)
 //   - user profile fields
 //
 // Collection: notifications
@@ -116,7 +116,7 @@ service cloud.firestore {
         data.createdAt.size() <= 64;
     }
 
-    // Domain Validators: strict boolean-only isAdmin writes for owner/admin management
+    // Domain Validators: strict boolean-only isAdmin writes for owner-only admin management
     function isValidAdminFlagCreate(data) {
       return data.keys().hasOnly(['isAdmin']) &&
         'isAdmin' in data &&
@@ -164,13 +164,12 @@ service cloud.firestore {
       allow create: if (isSignedIn() &&
         request.auth.uid == userId &&
         (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)) ||
-        ((isOwner() || isAdmin()) && isValidAdminFlagCreate(request.resource.data));
+        (isOwner() && isValidAdminFlagCreate(request.resource.data));
       allow update: if (isSignedIn() &&
         request.auth.uid == userId &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin'])) ||
-        (isOwner() && isValidAdminFlagUpdate(request.resource.data, resource.data)) ||
-        (isAdmin() && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin is bool));
-      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+        (isOwner() && isValidAdminFlagUpdate(request.resource.data, resource.data));
+      allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 
     match /notifications/{notifId} {

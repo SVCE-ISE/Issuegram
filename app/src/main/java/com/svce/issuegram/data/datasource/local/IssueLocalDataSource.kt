@@ -69,43 +69,7 @@ class IssueLocalDataSource {
                 if (!issue.status.canTransitionLinearlyTo(status)) {
                     return@map issue
                 }
-                val targetStep = status.timelineIndex + 1
-
-                // If milestones are empty or incomplete, create standard 5-step milestone template
-                val existingMilestones = if (issue.milestones.size >= 5) {
-                    issue.milestones
-                } else {
-                    listOf(
-                        IssueMilestone(1, 1, "Issue Reported", issue.authorName, issue.createdAt, true),
-                        IssueMilestone(2, 2, "Acknowledged by Authority", "Civic Control", issue.createdAt, false),
-                        IssueMilestone(3, 3, "Assigned to Department", "Public Works", issue.createdAt, false),
-                        IssueMilestone(4, 4, "Work In Progress", "Field Operations", issue.createdAt, false),
-                        IssueMilestone(5, 5, "Issue Resolved", "Civic Authority", issue.createdAt, false)
-                    )
-                }
-
-                val updatedMilestones = existingMilestones.map { m ->
-                    when {
-                        // Step 1: Open always stays completed with original issue creation time
-                        m.stepOrder == 1 -> {
-                            m.copy(isCompleted = true, timestamp = issue.createdAt)
-                        }
-                        // Earlier completed steps: keep existing timestamp and completed state
-                        m.stepOrder < targetStep -> {
-                            val time = if (m.isCompleted) m.timestamp else now
-                            m.copy(isCompleted = true, timestamp = time)
-                        }
-                        // Target step being activated: stamp with current time
-                        m.stepOrder == targetStep -> {
-                            m.copy(isCompleted = true, timestamp = now)
-                        }
-                        // Future steps: not completed, no timestamp
-                        else -> {
-                            m.copy(isCompleted = false)
-                        }
-                    }
-                }
-
+                val updatedMilestones = buildAdvancedMilestones(issue, status, now)
                 val updated = issue.copy(status = status, milestones = updatedMilestones)
                 updatedIssueResult = updated
                 updated
@@ -128,5 +92,36 @@ class IssueLocalDataSource {
 
     suspend fun getIssue(ticketId: String): Issue? = mutex.withLock {
         _issuesFlow.value.find { matchesTicket(it.ticketId, ticketId) }
+    }
+
+    companion object {
+        fun buildAdvancedMilestones(
+            issue: Issue,
+            status: IssueStatus,
+            now: Instant = Instant.now()
+        ): List<IssueMilestone> {
+            val targetStep = status.timelineIndex + 1
+            val existingByStep = issue.milestones.associateBy { it.stepOrder }
+            val template = listOf(
+                IssueMilestone(1, 1, "Issue Reported", issue.authorName, issue.createdAt, true),
+                IssueMilestone(2, 2, "Acknowledged by Authority", "Civic Control", issue.createdAt, false),
+                IssueMilestone(3, 3, "Assigned to Department", "Public Works", issue.createdAt, false),
+                IssueMilestone(4, 4, "Work In Progress", "Field Operations", issue.createdAt, false),
+                IssueMilestone(5, 5, "Issue Resolved", "Civic Authority", issue.createdAt, false)
+            )
+            // Preserve existing completed milestone timestamps even if < 5 milestones were stored
+            val merged = template.map { step -> existingByStep[step.stepOrder] ?: step }
+            return merged.map { m ->
+                when {
+                    m.stepOrder == 1 -> m.copy(isCompleted = true, timestamp = issue.createdAt)
+                    m.stepOrder < targetStep -> {
+                        val time = if (m.isCompleted) m.timestamp else now
+                        m.copy(isCompleted = true, timestamp = time)
+                    }
+                    m.stepOrder == targetStep -> m.copy(isCompleted = true, timestamp = now)
+                    else -> m.copy(isCompleted = false)
+                }
+            }
+        }
     }
 }

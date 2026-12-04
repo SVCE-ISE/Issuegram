@@ -409,6 +409,8 @@ fun IssuegramApp(
                         isTabSwitchTransition = true
                         navigator.navigateToRoot(CameraKey)
                     },
+                    canOpenAdminPanel = canOpenAdminPanel,
+                    onOpenAdminPanel = { showAdminBottomSheet = true },
                     onSignOut = { profileViewModel.signOut() }
                 )
             }
@@ -475,7 +477,8 @@ fun IssuegramApp(
         AdminManagementBottomSheet(
             viewModel = adminViewModel,
             onDismissRequest = { showAdminBottomSheet = false },
-            sheetState = adminSheetState
+            sheetState = adminSheetState,
+            currentUid = activeUid
         )
     }
 }

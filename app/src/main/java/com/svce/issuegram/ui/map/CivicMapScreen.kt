@@ -289,8 +289,8 @@ fun CivicMapScreen(
             selectedPinId.value = null
         }
         if (clusterPins.isNotEmpty()) {
-            val visibleIds = filteredIssues.mapTo(HashSet()) { it.id }
-            clusterPins = clusterPins.filter { it.id in visibleIds }
+            val latestById = filteredIssues.associateBy { it.id }
+            clusterPins = clusterPins.mapNotNull { latestById[it.id] }
         }
     }
 
