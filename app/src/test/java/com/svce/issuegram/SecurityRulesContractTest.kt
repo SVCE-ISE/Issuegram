@@ -21,6 +21,18 @@ class SecurityRulesContractTest {
 
         assertTrue("Missing isAdmin() helper", rules.contains("function isAdmin()"))
         assertTrue(
+            "isAdmin() must safely default missing isAdmin field to false via .data.get('isAdmin', false)",
+            rules.contains(".data.get('isAdmin', false) == true")
+        )
+        assertFalse(
+            "isAdmin() must not directly index .data.isAdmin (crashes when field is absent on regular users)",
+            rules.contains(".data.isAdmin == true")
+        )
+        assertTrue(
+            "isIssueReporter() must safely default missing reporterId field via .data.get('reporterId', '')",
+            rules.contains(".data.get('reporterId', '') == request.auth.uid")
+        )
+        assertTrue(
             "Users must not be able to self-escalate isAdmin",
             rules.contains("!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin'])")
         )

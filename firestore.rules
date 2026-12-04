@@ -59,7 +59,7 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true;
     }
 
     function parentIssueExists(issueId) {
@@ -69,7 +69,7 @@ service cloud.firestore {
     function isIssueReporter(issueId) {
       return isSignedIn() &&
         parentIssueExists(issueId) &&
-        get(/databases/$(database)/documents/issues/$(issueId)).data.reporterId == request.auth.uid;
+        get(/databases/$(database)/documents/issues/$(issueId)).data.get('reporterId', '') == request.auth.uid;
     }
 
     // Maps issue status values to their linear progression step (1..5), or 0 if unrecognized.
@@ -85,9 +85,12 @@ service cloud.firestore {
     // Enforces strict linear forward-only locked status progression on issue updates:
     // Open (1) -> Acknowledged (2) -> Assigned (3) -> InProgress (4) -> Resolved (5)
     function isValidStatusTransition() {
-      return request.resource.data.status == resource.data.status || (
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) || (
         isAdmin() &&
+        'status' in request.resource.data &&
+        'status' in resource.data &&
         request.resource.data.status is string &&
+        resource.data.status is string &&
         request.resource.data.status != 'Reopened' &&
         statusStep(resource.data.status) > 0 &&
         statusStep(request.resource.data.status) == statusStep(resource.data.status) + 1
@@ -132,13 +135,17 @@ service cloud.firestore {
 
     match /issues/{issueId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.reporterId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        'reporterId' in request.resource.data &&
+        request.resource.data.reporterId is string &&
+        request.resource.data.reporterId == request.auth.uid;
       allow update: if isSignedIn() && (
-        resource.data.reporterId == request.auth.uid ||
+        resource.data.get('reporterId', '') == request.auth.uid ||
         isAdmin() ||
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'confirmedUserIds'])
-      ) && isValidStatusTransition();
-      allow delete: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+      ) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['reporterId'])
+        && isValidStatusTransition();
+      allow delete: if isSignedIn() && (resource.data.get('reporterId', '') == request.auth.uid || isAdmin());
 
       // Public real-time admin-and-reporter chat thread for an issue
       match /replies/{replyId} {
@@ -148,7 +155,7 @@ service cloud.firestore {
           (isAdmin() || isIssueReporter(issueId)) &&
           isValidReply(request.resource.data);
         allow update: if false;
-        allow delete: if isAdmin() || (isSignedIn() && resource.data.senderId == request.auth.uid);
+        allow delete: if isAdmin() || (isSignedIn() && resource.data.get('senderId', '') == request.auth.uid);
       }
     }
 
@@ -170,9 +177,11 @@ service cloud.firestore {
       allow read: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
       allow create: if isAdmin();
       allow update: if isSignedIn() &&
-        resource.data.userId == request.auth.uid &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
-      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+        resource.data.get('userId', '') == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+        'isRead' in request.resource.data &&
+        request.resource.data.isRead is bool;
+      allow delete: if isSignedIn() && (resource.data.get('userId', '') == request.auth.uid || isAdmin());
     }
 
     // Default deny for any unmatched collections/documents
