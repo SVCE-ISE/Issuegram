@@ -42,21 +42,11 @@ class DefaultAppContainer(private val context: Context = IssuegramApplication.in
     }
 
     override val notificationRepository: NotificationRepository by lazy {
+        // Real-time OS push notifications are delivered by FCM (sendIssueStatusPush -> IssuegramMessagingService)
+        // across foreground, background, and killed states; avoid firing a second duplicate local notification here.
         NotificationRepositoryImpl(
             remoteDataSource = notificationRemoteDataSource,
-            onNewUnreadNotification = { notif ->
-                runCatching {
-                    com.svce.issuegram.util.SystemNotificationHelper.showStatusUpdateNotification(
-                        context = context,
-                        ticketId = notif.ticketId,
-                        issueTitle = notif.issueTitle,
-                        status = notif.status ?: com.svce.issuegram.data.model.IssueStatus.Open,
-                        milestoneTitle = notif.message,
-                        kind = notif.kind.name,
-                        notificationKey = notif.id
-                    )
-                }
-            }
+            onNewUnreadNotification = {}
         )
     }
 

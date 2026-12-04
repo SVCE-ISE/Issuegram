@@ -14,6 +14,7 @@ import com.svce.issuegram.data.model.IssueStatus
 object SystemNotificationHelper {
 
     const val CHANNEL_ID = "civic_status_updates"
+    private val shownNotificationKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun createNotificationChannel(context: Context) {
         val importance = NotificationManager.IMPORTANCE_HIGH
@@ -37,6 +38,11 @@ object SystemNotificationHelper {
         kind: String? = null,
         notificationKey: String? = null
     ) {
+        val cleanKey = notificationKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanKey != null && !shownNotificationKeys.add(cleanKey)) {
+            return
+        }
+
         createNotificationChannel(context)
 
         val cleanTicket = ticketId.removePrefix("#").trim()
@@ -75,19 +81,17 @@ object SystemNotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText("$issueTitle\n$contentText"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
 
         try {
             val notificationManager = NotificationManagerCompat.from(context)
-            val stableId = if (!notificationKey.isNullOrBlank()) {
-                (notificationKey.hashCode() and 0x7FFFFFFF).coerceAtLeast(1)
+            if (cleanKey != null) {
+                // Match Android FCM's (tag = notifId, id = 0) slot to prevent duplicate cards
+                notificationManager.notify(cleanKey, 0, builder.build())
             } else {
-                ((cleanTicket.hashCode() * 31 + status.ordinal) and 0x7FFFFFFF).coerceAtLeast(1)
-            }
-            if (!notificationKey.isNullOrBlank()) {
-                notificationManager.notify(notificationKey, stableId, builder.build())
-            } else {
+                val stableId = ((cleanTicket.hashCode() * 31 + status.ordinal) and 0x7FFFFFFF).coerceAtLeast(1)
                 notificationManager.notify(stableId, builder.build())
             }
         } catch (_: SecurityException) {
