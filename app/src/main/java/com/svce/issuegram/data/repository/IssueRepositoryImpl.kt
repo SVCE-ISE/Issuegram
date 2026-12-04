@@ -12,8 +12,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class IssueRepositoryImpl(
@@ -21,6 +23,11 @@ class IssueRepositoryImpl(
     private val localDataSource: IssueLocalDataSource = IssueLocalDataSource(),
     private val repositoryScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) : IssueRepository {
+
+    // Stores issues fetched directly by ticketId (e.g., deep links or alerts for issues older than the top-50 feed)
+    private val fetchedByIdCache = MutableStateFlow<Map<String, Issue>>(emptyMap())
+
+    private fun normalizeTicketKey(ticketId: String): String = ticketId.removePrefix("#").trim().uppercase()
 
     init {
         // Real-time feed synchronization across all users + fallback initial fetch
@@ -50,14 +57,24 @@ class IssueRepositoryImpl(
     override fun getFeedIssues(): Flow<List<Issue>> = localDataSource.issuesFlow
 
     override fun getIssueById(ticketId: String): Flow<Issue?> {
-        val cleanId = ticketId.removePrefix("#").trim()
-        return localDataSource.issuesFlow.map { list ->
-            if (cleanId.isEmpty()) {
+        val cleanKey = normalizeTicketKey(ticketId)
+        return combine(localDataSource.issuesFlow, fetchedByIdCache) { list, extra ->
+            if (cleanKey.isEmpty()) {
                 null
             } else {
-                list.firstOrNull { it.ticketId.removePrefix("#").equals(cleanId, ignoreCase = true) }
+                list.firstOrNull { normalizeTicketKey(it.ticketId) == cleanKey }
+                    ?: extra[cleanKey]
             }
         }
+    }
+
+    override suspend fun fetchIssueById(ticketId: String): Issue? {
+        val cleanId = ticketId.removePrefix("#").trim()
+        if (cleanId.isEmpty()) return null
+        val fetched = runCatching { remoteDataSource.fetchIssueById(cleanId) }.getOrNull() ?: return null
+        val key = normalizeTicketKey(fetched.ticketId)
+        fetchedByIdCache.update { it + (key to fetched) }
+        return fetched
     }
 
     override fun getUserIssues(userId: String, authorName: String): Flow<List<Issue>> = localDataSource.issuesFlow.map { list ->
@@ -113,26 +130,48 @@ class IssueRepositoryImpl(
     }
 
     override suspend fun toggleLike(ticketId: String): Result<Unit> {
+        val key = normalizeTicketKey(ticketId)
         // Immediate optimistic local flip for instant, zero-lag UI reaction
         localDataSource.toggleLike(ticketId)
+        fetchedByIdCache.update { cache ->
+            val existing = cache[key] ?: return@update cache
+            val newLiked = !existing.isLikedByMe
+            val newLikes = if (newLiked) existing.likes + 1 else (existing.likes - 1).coerceAtLeast(0)
+            cache + (key to existing.copy(isLikedByMe = newLiked, likes = newLikes))
+        }
         return try {
             remoteDataSource.toggleLike(ticketId)
             Result.success(Unit)
         } catch (e: Exception) {
             // Revert on remote failure
             localDataSource.toggleLike(ticketId)
+            fetchedByIdCache.update { cache ->
+                val existing = cache[key] ?: return@update cache
+                val revertedLiked = !existing.isLikedByMe
+                val revertedLikes = if (revertedLiked) existing.likes + 1 else (existing.likes - 1).coerceAtLeast(0)
+                cache + (key to existing.copy(isLikedByMe = revertedLiked, likes = revertedLikes))
+            }
             Result.failure(e)
         }
     }
 
     override suspend fun deleteIssue(ticketId: String): Result<Unit> {
+        val key = normalizeTicketKey(ticketId)
+        val previousLocal = localDataSource.getIssue(ticketId)
+        val previousExtra = fetchedByIdCache.value[key]
         localDataSource.deleteIssue(ticketId)
-        return try {
-            remoteDataSource.deleteIssue(ticketId)
-            Result.success(Unit)
-        } catch (_: Exception) {
-            Result.success(Unit)
+        fetchedByIdCache.update { it - key }
+        val result = runCatching { remoteDataSource.deleteIssue(ticketId) }
+            .fold(onSuccess = { it }, onFailure = { Result.failure(it) })
+        if (result.isFailure) {
+            if (previousLocal != null) {
+                localDataSource.addIssue(previousLocal)
+            }
+            if (previousExtra != null) {
+                fetchedByIdCache.update { it + (key to previousExtra) }
+            }
         }
+        return result
     }
 
     override suspend fun editIssue(ticketId: String, title: String, description: String?, locationName: String?): Result<Issue> = try {
@@ -140,30 +179,19 @@ class IssueRepositoryImpl(
         val updated = result.getOrNull()
         if (updated != null) {
             localDataSource.updateIssue(updated)
+            val key = normalizeTicketKey(updated.ticketId)
+            fetchedByIdCache.update { if (key in it) it + (key to updated) else it }
             Result.success(updated)
         } else {
-            val cleanId = ticketId.removePrefix("#").trim()
-            val current = localDataSource.issuesFlow.first().firstOrNull {
-                cleanId.isNotEmpty() && it.ticketId.removePrefix("#").equals(cleanId, ignoreCase = true)
-            }
-            if (current != null) {
-                val locallyUpdated = current.copy(
-                    title = title.trim().ifBlank { current.title },
-                    description = description?.trim()?.ifBlank { null } ?: current.description,
-                    locationName = locationName?.trim()?.ifBlank { current.locationName } ?: current.locationName
-                )
-                localDataSource.updateIssue(locallyUpdated)
-                Result.success(locallyUpdated)
-            } else {
-                result
-            }
+            result
         }
     } catch (e: Exception) {
         Result.failure(e)
     }
 
     override suspend fun updateStatus(ticketId: String, status: com.svce.issuegram.data.model.IssueStatus): Result<Unit> {
-        val currentIssue = localDataSource.getIssue(ticketId)
+        val key = normalizeTicketKey(ticketId)
+        val currentIssue = localDataSource.getIssue(ticketId) ?: fetchedByIdCache.value[key]
         if (currentIssue != null && !currentIssue.status.canTransitionLinearlyTo(status)) {
             return Result.failure(
                 IllegalStateException("Status timeline is linear and locked; cannot move from ${currentIssue.status.name} to ${status.name}.")
@@ -171,10 +199,19 @@ class IssueRepositoryImpl(
         }
         val updatedIssue = localDataSource.updateStatus(ticketId, status)
         val milestones = updatedIssue?.milestones ?: emptyList()
+        if (updatedIssue != null) {
+            fetchedByIdCache.update { if (key in it) it + (key to updatedIssue) else it }
+        }
         val result = remoteDataSource.updateStatus(ticketId, status, milestones)
         if (result.isFailure && currentIssue != null) {
             // Roll back the optimistic local advance so the timeline never shows an unsaved status
             localDataSource.updateIssue(currentIssue)
+            fetchedByIdCache.update { if (key in it) it + (key to currentIssue) else it }
+        } else if (result.isSuccess && updatedIssue == null && currentIssue != null) {
+            val refreshed = runCatching { remoteDataSource.fetchIssueById(ticketId) }.getOrNull()
+            if (refreshed != null) {
+                fetchedByIdCache.update { it + (key to refreshed) }
+            }
         }
         return result
     }

@@ -207,14 +207,28 @@ fun ProfileScreen(
 
     if (showDeleteAccountDialog) {
         AlertDialog(
-            onDismissRequest = { if (!effectiveBusy) showDeleteAccountDialog = false },
+            onDismissRequest = {
+                if (!effectiveBusy) {
+                    viewModel?.clearError()
+                    showDeleteAccountDialog = false
+                }
+            },
             title = { Text(stringResource(R.string.profile_delete_account_title)) },
             text = {
-                Text(
-                    text = stringResource(R.string.profile_delete_account_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.profile_delete_account_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!effectiveErrorMessage.isNullOrBlank()) {
+                        Text(
+                            text = effectiveErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -238,7 +252,10 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showDeleteAccountDialog = false },
+                    onClick = {
+                        viewModel?.clearError()
+                        showDeleteAccountDialog = false
+                    },
                     enabled = !effectiveBusy
                 ) {
                     Text(stringResource(R.string.btn_cancel))
@@ -398,6 +415,12 @@ fun ProfileScreen(
                     value = editTitle,
                     onValueChange = { editTitle = it.take(100) },
                     label = { Text(stringResource(R.string.profile_field_title)) },
+                    isError = editTitle.trim().length !in 3..100,
+                    supportingText = if (editTitle.trim().length !in 3..100) {
+                        { Text("Title must be 3–100 characters.") }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -405,6 +428,12 @@ fun ProfileScreen(
                     value = editCaption,
                     onValueChange = { editCaption = it.take(500) },
                     label = { Text(stringResource(R.string.profile_field_description)) },
+                    isError = editCaption.trim().length !in 5..500,
+                    supportingText = if (editCaption.trim().length !in 5..500) {
+                        { Text("Description must be at least 5 characters.") }
+                    } else {
+                        null
+                    },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
@@ -682,7 +711,7 @@ fun ProfileScreen(
 
         if (effectiveBusy) androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
-        if (!effectiveErrorMessage.isNullOrBlank() && !editingName) {
+        if (!effectiveErrorMessage.isNullOrBlank() && !editingName && !showDeleteAccountDialog) {
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(12.dp),

@@ -170,7 +170,7 @@ service cloud.firestore {
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin'])) ||
         (isOwner() && isValidAdminFlagUpdate(request.resource.data, resource.data)) ||
         (isAdmin() && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin is bool));
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
     }
 
     match /notifications/{notifId} {

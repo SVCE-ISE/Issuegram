@@ -294,7 +294,11 @@ fun PixelCameraScreen(
             val coordinates = String.format(Locale.US, "%.5f, %.5f", pickedLatitude, pickedLongitude)
             currentLocationText = coordinates
             subLocationText = mapLocationLabel
-            currentLocationText = reverseGeocode(context, pickedLatitude, pickedLongitude) ?: coordinates
+            onClearPickedLocation()
+            val resolved = reverseGeocode(context, pickedLatitude, pickedLongitude)
+            if (!resolved.isNullOrBlank() && currentLocationText == coordinates) {
+                currentLocationText = resolved
+            }
         }
     }
     LaunchedEffect(
@@ -346,9 +350,12 @@ fun PixelCameraScreen(
         detectedLon = null
         isPhotoCaptured = false
         onClearPickedLocation()
-        scope.launch(Dispatchers.IO) {
-            fileToDelete?.delete()
-            draftStore.clear()
+        // Clear SharedPreferences synchronously before navigation disposes this composable's scope
+        draftStore.clear()
+        if (fileToDelete != null) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                fileToDelete.delete()
+            }
         }
     }
     LaunchedEffect(isPhotoCaptured) {
@@ -1008,12 +1015,22 @@ fun PixelCameraScreen(
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                             ),
                             supportingText = {
+                                val titleTrimLen = issueTitle.trim().length
+                                val hint = when {
+                                    titleTrimLen in 1..2 -> "At least 3 characters required"
+                                    titleTrimLen in 3..4 && issueText.trim().isEmpty() -> "Add 2 more chars or fill description"
+                                    else -> stringResource(R.string.camera_counter_format, issueTitle.length, 100)
+                                }
                                 Text(
-                                    text = stringResource(R.string.camera_counter_format, issueTitle.length, 100),
+                                    text = hint,
                                     modifier = Modifier.fillMaxWidth(),
                                     fontFamily = GoogleSans,
                                     style = ExpressiveTextStyles.dataSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (titleTrimLen in 1..2) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         )

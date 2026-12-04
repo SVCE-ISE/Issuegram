@@ -30,6 +30,12 @@ class AlertsViewModel(
         initialValue = AlertsUiState(isLoading = true)
     )
 
+    fun markAsRead(notificationId: String) {
+        viewModelScope.launch {
+            notificationRepository?.markAsRead(notificationId)
+        }
+    }
+
     fun markAllAsRead() {
         viewModelScope.launch {
             markNotificationsAsReadUseCase()

@@ -61,6 +61,10 @@ class SecurityRulesContractTest {
             rules.contains("isValidStatusTransition()") &&
                 rules.contains("statusStep(request.resource.data.status) == statusStep(resource.data.status) + 1")
         )
+        assertTrue(
+            "Users must be allowed to delete their own profile document during account deletion",
+            rules.contains("allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);")
+        )
     }
 
     @Test

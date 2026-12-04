@@ -35,13 +35,13 @@ class IssuegramMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         val data = message.data
-        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
         val actorId = data["actorId"]
         val targetUserId = data["userId"]
 
-        // Never show a notification on the actor's own device or for another account
+        // Never show a notification when signed out, on the actor's own device, or for another account
         if (!actorId.isNullOrBlank() && actorId == currentUid) return
-        if (!targetUserId.isNullOrBlank() && currentUid != null && targetUserId != currentUid) return
+        if (!targetUserId.isNullOrBlank() && targetUserId != currentUid) return
 
         val ticketId = data["ticketId"]?.removePrefix("#")?.trim().orEmpty()
         if (ticketId.isBlank()) return

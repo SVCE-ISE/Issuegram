@@ -7,10 +7,12 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
@@ -65,19 +67,36 @@ class FirestoreIssueRemoteDataSource(
     }
 
     override fun observeIssues(): Flow<List<Issue>> = callbackFlow {
+        var latestSnapshot: QuerySnapshot? = null
+        val firebaseAuth = runCatching { Firebase.auth }.getOrNull()
+
+        fun emitSnapshot(snapshot: QuerySnapshot) {
+            val issues = snapshot.documents.mapNotNull { doc ->
+                mapDocumentToIssue(doc.id, doc.data ?: emptyMap())
+            }
+            trySend(issues)
+        }
+
         val registration = issuesCollection
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(50)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) return@addSnapshotListener
                 if (snapshot != null) {
-                    val issues = snapshot.documents.mapNotNull { doc ->
-                        mapDocumentToIssue(doc.id, doc.data ?: emptyMap())
-                    }
-                    trySend(issues)
+                    latestSnapshot = snapshot
+                    emitSnapshot(snapshot)
                 }
             }
-        awaitClose { registration.remove() }
+
+        val authListener = FirebaseAuth.AuthStateListener {
+            latestSnapshot?.let(::emitSnapshot)
+        }
+        firebaseAuth?.addAuthStateListener(authListener)
+
+        awaitClose {
+            registration.remove()
+            firebaseAuth?.removeAuthStateListener(authListener)
+        }
     }
 
     override suspend fun fetchIssues(): List<Issue> {
@@ -268,7 +287,9 @@ class FirestoreIssueRemoteDataSource(
             updates["description"] = description.trim()
         }
         if (!locationName.isNullOrBlank()) {
-            updates["locationName"] = locationName.trim()
+            val trimmedLocation = locationName.trim()
+            updates["locationName"] = trimmedLocation
+            updates["area"] = trimmedLocation.substringBefore(",").trim().ifBlank { trimmedLocation }
         }
 
         docRef.update(updates).await()

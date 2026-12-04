@@ -201,7 +201,7 @@ class IssueSyncUnitTest {
     }
 
     @Test
-    fun testDeleteIssue_whenRemoteFails_localRemovalPersistsForInstantUx() = runBlocking {
+    fun testDeleteIssue_whenRemoteFails_rollsBackLocalRemovalAndPropagatesFailure() = runBlocking {
         val postResult = repository.createIssue(
             title = "Fallen tree branch",
             description = "Blocking pedestrian path",
@@ -215,16 +215,14 @@ class IssueSyncUnitTest {
         fakeRemoteDataSource.shouldFailNetwork = true
 
         val deleteResult = repository.deleteIssue(issue.ticketId)
-        // Repository absorbs remote delete failure gracefully so the user UI never gets stuck
-        assertTrue(deleteResult.isSuccess)
+        assertTrue("Repository must propagate remote delete failure", deleteResult.isFailure)
 
-        // Local cache must still be wiped optimistically
+        // Local cache must roll back so UI never falsely claims deletion succeeded
         val localFeed = localDataSource.issuesFlow.first()
-        assertFalse(
-            "Locally the issue must still be removed immediately even if remote is offline",
+        assertTrue(
+            "Locally the issue must be restored when remote delete fails",
             localFeed.any {
-                it.ticketId ==
-                    issue.ticketId
+                it.ticketId == issue.ticketId
             }
         )
     }

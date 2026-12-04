@@ -3,11 +3,14 @@ package com.svce.issuegram.data.datasource.remote
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.auth.userProfileChangeRequest
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
@@ -19,12 +22,16 @@ import com.svce.issuegram.util.DataUriCodec
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class FirebaseAuthRemoteDataSource(
     private val context: Context? = null,
@@ -169,6 +176,15 @@ class FirebaseAuthRemoteDataSource(
                 File(path).takeIf { it.exists() }?.inputStream()
             }
         }
+        val orientation = runCatching {
+            openStream()?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val boundsStream = openStream() ?: return@runCatching null
         boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -179,48 +195,103 @@ class FirebaseAuthRemoteDataSource(
         while (maxDim / sampleSize > maxDimensionPx) {
             sampleSize *= 2
         }
-        val bitmap = openStream()?.use {
+        val decoded = openStream()?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
         } ?: return@runCatching null
 
+        val oriented = applyExifOrientation(decoded, orientation)
         try {
             ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+                oriented.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
                 out.toByteArray()
             }
         } finally {
-            bitmap.recycle()
+            if (oriented !== decoded) {
+                decoded.recycle()
+            }
+            oriented.recycle()
         }
     }.getOrNull()
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
 
     override suspend fun deleteAccount() {
         val user = auth.currentUser ?: return
         val uid = user.uid
-        // Delete auth account first (requires recent login); then remove profile document best-effort
+        val userDocRef = firestore.collection("users").document(uid)
+        val backupProfile = runCatching { userDocRef.get().await().data }.getOrNull()
+        val wasAdmin = backupProfile?.get("isAdmin") == true
+
+        // Delete Firestore profile while still authenticated (rules allow self-delete).
+        // Skip pre-deleting if user is an admin so a failed recent-login check can't drop isAdmin.
+        if (!wasAdmin) {
+            runCatching { userDocRef.delete().await() }
+        }
         try {
             user.delete().await()
         } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+            if (!wasAdmin && backupProfile != null) {
+                val safeRestore = backupProfile.filterKeys { it != "isAdmin" }
+                if (safeRestore.isNotEmpty()) {
+                    runCatching { userDocRef.set(safeRestore, SetOptions.merge()).await() }
+                }
+            }
             throw IllegalStateException("Please sign out and sign back in before deleting your account.", e)
-        }
-        runCatching {
-            firestore.collection("users").document(uid).delete().await()
+        } catch (e: Exception) {
+            if (!wasAdmin && backupProfile != null) {
+                val safeRestore = backupProfile.filterKeys { it != "isAdmin" }
+                if (safeRestore.isNotEmpty()) {
+                    runCatching { userDocRef.set(safeRestore, SetOptions.merge()).await() }
+                }
+            }
+            throw e
         }
         cachedIsAdmin = false
     }
 
     override fun signOut() {
         val uid = auth.currentUser?.uid
-        if (!uid.isNullOrBlank()) {
-            runCatching {
-                firestore.collection("users").document(uid)
-                    .update("fcmToken", com.google.firebase.firestore.FieldValue.delete())
-            }
-        }
         cachedIsAdmin = false
-        auth.signOut()
+        if (uid.isNullOrBlank()) {
+            auth.signOut()
+            return
+        }
+        signOutScope.launch {
+            runCatching {
+                withTimeoutOrNull(SIGN_OUT_FCM_CLEANUP_TIMEOUT_MS) {
+                    firestore.collection("users").document(uid)
+                        .update("fcmToken", FieldValue.delete())
+                        .await()
+                }
+            }
+            auth.signOut()
+        }
     }
 
     companion object {
+        private val signOutScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private const val SIGN_OUT_FCM_CLEANUP_TIMEOUT_MS = 3_000L
         private const val MAX_AVATAR_DIMENSION_PX = 512
         private const val AVATAR_JPEG_QUALITY = 85
         private const val MAX_INLINE_AVATAR_BYTES = 64 * 1024

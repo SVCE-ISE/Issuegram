@@ -124,10 +124,20 @@ class ProfileViewModel(
     }
 
     fun deleteIssue(ticketId: String, onComplete: () -> Unit = {}) {
+        if (_isBusy.value) return
         viewModelScope.launch {
             _errorMessage.value = null
-            issueRepository.deleteIssue(ticketId)
-            onComplete()
+            _isBusy.value = true
+            val result = try {
+                issueRepository.deleteIssue(ticketId)
+            } finally {
+                _isBusy.value = false
+            }
+            if (result.isSuccess) {
+                onComplete()
+            } else {
+                _errorMessage.value = result.exceptionOrNull()?.message ?: "Could not delete report. Please try again."
+            }
         }
     }
 

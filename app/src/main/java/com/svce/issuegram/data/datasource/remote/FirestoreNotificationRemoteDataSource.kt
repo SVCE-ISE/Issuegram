@@ -192,6 +192,25 @@ class FirestoreNotificationRemoteDataSource(
         }
     }
 
+    override suspend fun markAsRead(notificationId: String) = withContext(Dispatchers.IO) {
+        val cleanId = notificationId.trim()
+        if (cleanId.isEmpty()) return@withContext
+        val snapshotSet = synchronized(readIds) {
+            readIds.add(cleanId)
+            HashSet(readIds)
+        }
+        prefs.edit().putStringSet("read_ids", snapshotSet).apply()
+
+        if (!cleanId.startsWith("milestone_")) {
+            runCatching {
+                firestore.collection("notifications")
+                    .document(cleanId)
+                    .update("isRead", true)
+                    .await()
+            }
+        }
+    }
+
     override suspend fun markAllAsRead() = withContext(Dispatchers.IO) {
         val currentUserId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
         if (currentUserId != null) {

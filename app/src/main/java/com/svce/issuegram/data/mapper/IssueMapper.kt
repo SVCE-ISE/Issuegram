@@ -30,9 +30,12 @@ object IssueMapper {
         latitude = issue.latitude,
         longitude = issue.longitude,
         status = when (issue.status) {
-            IssueStatus.Resolved -> "RESOLVED"
+            IssueStatus.Open -> "OPEN"
+            IssueStatus.Acknowledged -> "ACKNOWLEDGED"
+            IssueStatus.Assigned -> "ASSIGNED"
             IssueStatus.InProgress -> "IN_PROGRESS"
-            else -> "REPORTED"
+            IssueStatus.Resolved -> "RESOLVED"
+            IssueStatus.Reopened -> "REOPENED"
         },
         mediaUrls = listOfNotNull(issue.photoUri),
         createdAt = issue.createdAt.toString()
@@ -47,9 +50,12 @@ object IssueMapper {
             catLower.contains("garbage") || catLower.contains("public works") -> IssueCategory.Garbage
             else -> runCatching { IssueCategory.valueOf(dto.category) }.getOrDefault(IssueCategory.Other)
         }
-        val status = when (dto.status.uppercase()) {
+        val status = when (dto.status.trim().uppercase()) {
             "RESOLVED" -> IssueStatus.Resolved
-            "IN_PROGRESS" -> IssueStatus.InProgress
+            "IN_PROGRESS", "INPROGRESS" -> IssueStatus.InProgress
+            "ASSIGNED" -> IssueStatus.Assigned
+            "ACKNOWLEDGED" -> IssueStatus.Acknowledged
+            "REOPENED" -> IssueStatus.Reopened
             else -> IssueStatus.Open
         }
         val instant = runCatching { Instant.parse(dto.createdAt) }.getOrDefault(Instant.now())

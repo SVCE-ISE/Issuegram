@@ -73,6 +73,11 @@ class IssueDetailViewModel(
             getIssueDetailUseCase(cleanId).collect { issue ->
                 if (issue == null && !attemptedRefresh && issueRepository != null) {
                     attemptedRefresh = true
+                    val fetchedDirect = runCatching { issueRepository.fetchIssueById(cleanId) }.getOrNull()
+                    if (fetchedDirect != null) {
+                        // fetchIssueById populates repository cache; collect will immediately emit it
+                        return@collect
+                    }
                     runCatching { issueRepository.refreshIssues() }
                 }
                 _uiState.update { prev ->

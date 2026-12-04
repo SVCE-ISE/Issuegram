@@ -292,7 +292,12 @@ fun AlertsScreen(
                         index = index,
                         count = items.size,
                         modifier = Modifier.animateItem(),
-                        onClick = { onIssueClick(notification.ticketId) }
+                        onClick = {
+                            if (notification.unread) {
+                                viewModel?.markAsRead(notification.id)
+                            }
+                            onIssueClick(notification.ticketId)
+                        }
                     ) {
                         AlertRow(notification)
                     }
@@ -339,7 +344,8 @@ private fun AlertsTopBar(onBack: (() -> Unit)?) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AlertRow(notification: AppNotification) {
-    val tone = notification.status?.badgeTone()
+    val isReply = notification.kind == AlertKind.Reply
+    val tone = if (isReply) null else notification.status?.badgeTone()
     val container = tone?.container ?: MaterialTheme.colorScheme.secondaryContainer
     val content = tone?.content ?: MaterialTheme.colorScheme.onSecondaryContainer
     val unreadLabel = stringResource(R.string.alerts_unread)

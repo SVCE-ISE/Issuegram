@@ -60,6 +60,13 @@ class NotificationRepositoryImpl(
 
     override fun getNotifications(): Flow<List<Notification>> = notificationsFlow
 
+    override suspend fun markAsRead(notificationId: String): Result<Unit> = runCatching {
+        _notifications.update { list ->
+            list.map { if (it.id == notificationId) it.copy(isUnread = false) else it }
+        }
+        remoteDataSource.markAsRead(notificationId)
+    }
+
     override suspend fun markAllAsRead(): Result<Unit> = runCatching {
         remoteDataSource.markAllAsRead()
         _notifications.update { list -> list.map { it.copy(isUnread = false) } }
