@@ -8,7 +8,8 @@ package com.svce.issuegram.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,7 +36,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Share
@@ -98,8 +101,8 @@ import com.svce.issuegram.data.timeline
 import com.svce.issuegram.domain.formatLocationAddress
 import com.svce.issuegram.domain.resolveReporterDisplayName
 import com.svce.issuegram.ui.components.Eyebrow
+import com.svce.issuegram.ui.components.StatusBadge
 import com.svce.issuegram.ui.components.StatusBarIconContrast
-import com.svce.issuegram.ui.components.StatusBarProtection
 import com.svce.issuegram.ui.components.badgeTone
 import com.svce.issuegram.ui.components.shareIssue
 import com.svce.issuegram.ui.motion.ExpressiveHaptic
@@ -206,23 +209,31 @@ fun IssueDetailScreen(
     }
 
     val detailScrollState = rememberScrollState()
-    val heroCollapsePx = with(LocalDensity.current) { 360.dp.toPx() }
+    val heroCollapsePx = with(LocalDensity.current) { 300.dp.toPx() }
     val isOverHero by remember(heroCollapsePx) {
         derivedStateOf { detailScrollState.value < heroCollapsePx }
     }
     StatusBarIconContrast(darkTopSurface = isOverHero)
-    val statusBarScrimColor by animateColorAsState(
-        targetValue = if (isOverHero) Color.Black else MaterialTheme.colorScheme.surface,
+    val topBarBg by animateColorAsState(
+        targetValue = if (isOverHero) Color.Transparent else MaterialTheme.colorScheme.surface,
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "detailStatusBarScrim"
+        label = "detailTopBarBg"
     )
     val timelineEvents = remember(issue) { issue.timeline() }
-    val scrimBrush = remember {
+    val topScrimBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color.Black.copy(alpha = 0.48f),
+                Color.Transparent
+            )
+        )
+    }
+    val bottomScrimBrush = remember {
         Brush.verticalGradient(
             listOf(
                 Color.Transparent,
-                Color.Black.copy(alpha = 0.35f),
-                Color.Black.copy(alpha = 0.85f)
+                Color.Black.copy(alpha = 0.4f),
+                Color.Black.copy(alpha = 0.88f)
             )
         )
     }
@@ -237,32 +248,53 @@ fun IssueDetailScreen(
             myLocationButtonEnabled = false
         )
     }
+    val isLiked = uiState?.isLiked ?: false
+    val haptic = rememberHaptics()
+    val resolvedAuthorId = issue.authorId ?: issue.reporterId.takeIf { it.isNotBlank() }
+    val remoteResolvedName = uiState?.resolvedReporterName
+    val reporterName = remember(
+        remoteResolvedName,
+        issue.authorName,
+        issue.authorUsername,
+        resolvedAuthorId,
+        currentUser?.id,
+        currentUser?.displayName
+    ) {
+        remoteResolvedName?.takeIf { it.isNotBlank() }
+            ?: resolveReporterDisplayName(
+                authorName = issue.authorName,
+                authorUsername = issue.authorUsername,
+                authorId = resolvedAuthorId,
+                currentFirebaseUser = Firebase.auth.currentUser
+            )
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Scrollable content: Photo + Title + Detailed Content
+        // Scrollable content: Hero Photo + Story + Status + Conversation + Unified Location
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
                 .verticalScroll(detailScrollState)
         ) {
-            // PHOTO CONTAINER: Edge-to-edge behind status bar, 440dp height with subtle scroll parallax
+            // HERO PHOTO: Edge-to-edge behind status bar, rounded expressive bottom corners
             val reducedMotion = rememberReducedMotion()
+            val heroShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(440.dp)
-                    .clip(RoundedCornerShape(0.dp))
+                    .height(420.dp)
+                    .clip(heroShape)
             ) {
                 val parallaxModifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         if (!reducedMotion) {
-                            translationY = detailScrollState.value * 0.28f
+                            translationY = detailScrollState.value * 0.25f
                         }
                     }
                 if (!issue.photoUri.isNullOrBlank()) {
@@ -289,109 +321,53 @@ fun IssueDetailScreen(
                     )
                 }
 
-                // Top bar attached to the photo header so it scrolls along with the screen
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = Spacing.space4, vertical = Spacing.space2)
-                        .align(Alignment.TopCenter),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showBackButton) {
-                        Surface(
-                            onClick = onBack,
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = stringResource(R.string.btn_back),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Spacer(Modifier.size(48.dp))
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val isLiked = uiState?.isLiked ?: false
-                        val haptic = rememberHaptics()
-                        val likeContainerColor by animateColorAsState(
-                            targetValue = if (isLiked) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
-                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                            label = "detailLikeBg"
-                        )
-                        val likeIconTint by animateColorAsState(
-                            targetValue = if (isLiked) MaterialTheme.colorScheme.onPrimary else Color.White,
-                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                            label = "detailLikeTint"
-                        )
-                        Surface(
-                            onClick = {
-                                haptic(if (isLiked) ExpressiveHaptic.Tick else ExpressiveHaptic.Confirm)
-                                viewModel?.toggleLike(issue.ticketId)
-                            },
-                            shape = CircleShape,
-                            color = likeContainerColor,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .statePulse(isLiked, squash = 0.82f)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                    contentDescription = stringResource(
-                                        if (isLiked) R.string.detail_btn_unlike else R.string.detail_btn_like
-                                    ),
-                                    tint = likeIconTint,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = { shareIssue(context, issue.ticketId, issue.title) },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = stringResource(R.string.detail_share),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Bottom gradient scrim for title landing on photo
+                // Subtle top scrim so status bar & hero buttons stay legible over bright photos
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(scrimBrush)
+                        .height(110.dp)
+                        .align(Alignment.TopCenter)
+                        .background(topScrimBrush)
                 )
 
-                // Title lands directly on the photo
+                // Bottom gradient scrim for status pill + title landing on photo
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(bottomScrimBrush)
+                )
+
+                // Status badge + Ticket ID + Hero title
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = Spacing.space4, vertical = Spacing.space4)
+                        .padding(horizontal = Spacing.space4, vertical = Spacing.space5),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatusBadge(status = issue.status)
+                        val cleanTicket = issue.ticketId.removePrefix("#").trim()
+                        if (cleanTicket.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.55f)
+                            ) {
+                                Text(
+                                    text = "#$cleanTicket",
+                                    style = ExpressiveTextStyles.dataSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Text(
                         text = issue.title,
                         fontFamily = GoogleSansLightFamily,
@@ -413,32 +389,80 @@ fun IssueDetailScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(Spacing.space4)
             ) {
-                // 1. Detailed Summary / Story Description on Top
-                Text(
-                    text = issue.description?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.detail_no_additional_details),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 26.sp
-                )
+                // 1. Story Description + Quiet Reporter/Date Byline
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = issue.description?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.detail_no_additional_details),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 25.sp
+                    )
 
-                // Entire status section enclosed in an outer outlined container
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_user),
+                                contentDescription = stringResource(R.string.detail_reported_by_desc),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = reporterName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_calendar_check),
+                                contentDescription = stringResource(R.string.detail_date_desc),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = formatEventDate(issue.createdAt),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // 2. Borderless Tonal Status Card
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     Column(
                         modifier = Modifier.padding(Spacing.space4),
                         verticalArrangement = Arrangement.spacedBy(Spacing.space3)
                     ) {
-                        Eyebrow(stringResource(R.string.detail_status_eyebrow))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Eyebrow(stringResource(R.string.detail_status_eyebrow))
+                            StatusBadge(status = issue.status)
+                        }
                         Timeline(events = timelineEvents, currentStatus = issue.status)
                         if (isAdmin) {
                             HorizontalDivider(
                                 thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             )
                             AdminStatusAdvanceSection(
                                 currentStatus = issue.status,
@@ -452,7 +476,7 @@ fun IssueDetailScreen(
                     }
                 }
 
-                // Real-time public compact chat thread between admins and the reporting user
+                // 3. Real-time Public Conversation Card (borderless tonal)
                 val isReporter = issue.isMine ||
                     (currentUser != null && currentUser!!.id.isNotBlank() && issue.reporterId == currentUser!!.id)
                 IssueRepliesSection(
@@ -468,7 +492,7 @@ fun IssueDetailScreen(
                     }
                 )
 
-                // Location Map Preview (strict 16:9 aspect ratio preview with live GoogleMap)
+                // 4. Unified Borderless Location Card (Map Preview + Docked Address)
                 val issueLocation = remember(issue.latitude, issue.longitude) {
                     LatLng(issue.latitude, issue.longitude)
                 }
@@ -478,178 +502,252 @@ fun IssueDetailScreen(
                 LaunchedEffect(issueLocation) {
                     cameraPositionState.position = CameraPosition.fromLatLngZoom(issueLocation, 15f)
                 }
+                val formattedAddress = remember(issue.locationName, issue.area, issue.latitude, issue.longitude) {
+                    formatLocationAddress(
+                        locationName = issue.locationName,
+                        area = issue.area,
+                        latitude = issue.latitude,
+                        longitude = issue.longitude
+                    )
+                }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(16.dp)),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        .clip(RoundedCornerShape(24.dp)),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        GoogleMap(
-                            modifier = Modifier.fillMaxSize(),
-                            cameraPositionState = cameraPositionState,
-                            uiSettings = mapUiSettings
-                        ) {
-                            Marker(
-                                state = rememberUpdatedMarkerState(position = issueLocation),
-                                title = issue.title,
-                                snippet = issue.locationName
-                            )
-                        }
-                        if (onOpenFullMap != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable {
-                                        onOpenFullMap.invoke(issueLocation)
-                                    }
-                            )
-                        }
-                    }
-                }
-
-                // Address Card (two lines)
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(Spacing.space4),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LocationOn,
-                                contentDescription = stringResource(R.string.detail_location_desc),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.width(Spacing.space3))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            val formatted = remember(issue.locationName, issue.area, issue.latitude, issue.longitude) {
-                                formatLocationAddress(
-                                    locationName = issue.locationName,
-                                    area = issue.area,
-                                    latitude = issue.latitude,
-                                    longitude = issue.longitude
-                                )
-                            }
-                            Text(
-                                text = formatted.primary,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (!formatted.secondary.isNullOrBlank()) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = formatted.secondary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Bottom row: Reporter pill on left, Date pill on right
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Bottom Left: Reporter with Person icon
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = Spacing.space3, vertical = Spacing.space2),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.space2)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_user),
-                                contentDescription = stringResource(R.string.detail_reported_by_desc),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            val resolvedAuthorId = issue.authorId ?: issue.reporterId.takeIf { it.isNotBlank() }
-                            val remoteResolvedName = uiState?.resolvedReporterName
-                            val reporterName = remember(
-                                remoteResolvedName,
-                                issue.authorName,
-                                issue.authorUsername,
-                                resolvedAuthorId,
-                                currentUser?.id,
-                                currentUser?.displayName
+                            GoogleMap(
+                                modifier = Modifier.fillMaxSize(),
+                                cameraPositionState = cameraPositionState,
+                                uiSettings = mapUiSettings
                             ) {
-                                remoteResolvedName?.takeIf { it.isNotBlank() }
-                                    ?: resolveReporterDisplayName(
-                                        authorName = issue.authorName,
-                                        authorUsername = issue.authorUsername,
-                                        authorId = resolvedAuthorId,
-                                        currentFirebaseUser = Firebase.auth.currentUser
-                                    )
+                                Marker(
+                                    state = rememberUpdatedMarkerState(position = issueLocation),
+                                    title = issue.title,
+                                    snippet = issue.locationName
+                                )
                             }
-                            Text(
-                                text = reporterName,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Medium
-                            )
+                            if (onOpenFullMap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable { onOpenFullMap.invoke(issueLocation) }
+                                )
+                            }
                         }
-                    }
 
-                    // Bottom Right: Date pill with Date icon
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = Spacing.space3, vertical = Spacing.space2),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.space2)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (onOpenFullMap != null) {
+                                        Modifier.clickable { onOpenFullMap.invoke(issueLocation) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(horizontal = Spacing.space4, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_calendar_check),
-                                contentDescription = stringResource(R.string.detail_date_desc),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = formatEventDate(issue.createdAt),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocationOn,
+                                    contentDescription = stringResource(R.string.detail_location_desc),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            Spacer(Modifier.width(Spacing.space3))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = formattedAddress.primary,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!formattedAddress.secondary.isNullOrBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = formattedAddress.secondary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            if (onOpenFullMap != null) {
+                                Spacer(Modifier.width(Spacing.space2))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(24.dp))
             }
         }
 
-        StatusBarProtection(
-            color = statusBarScrimColor,
-            modifier = Modifier.align(Alignment.TopCenter)
+        // Pinned Collapsing Top Bar: transparent over hero, solid surface once scrolled past hero (prevents clock collision)
+        val actionBg by animateColorAsState(
+            targetValue = if (isOverHero) {
+                Color.Black.copy(alpha = 0.58f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "detailActionBg"
         )
+        val actionContent by animateColorAsState(
+            targetValue = if (isOverHero) Color.White else MaterialTheme.colorScheme.onSurface,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "detailActionContent"
+        )
+        val likeContainerColor by animateColorAsState(
+            targetValue = if (isLiked) MaterialTheme.colorScheme.primary else actionBg,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "detailLikeBg"
+        )
+        val likeIconTint by animateColorAsState(
+            targetValue = if (isLiked) MaterialTheme.colorScheme.onPrimary else actionContent,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "detailLikeTint"
+        )
+
+        Surface(
+            color = topBarBg,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = Spacing.space4, vertical = Spacing.space2),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showBackButton) {
+                    Surface(
+                        onClick = onBack,
+                        shape = CircleShape,
+                        color = actionBg,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.btn_back),
+                                tint = actionContent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isOverHero,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Text(
+                            text = issue.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = {
+                            haptic(if (isLiked) ExpressiveHaptic.Tick else ExpressiveHaptic.Confirm)
+                            viewModel?.toggleLike(issue.ticketId)
+                        },
+                        shape = CircleShape,
+                        color = likeContainerColor,
+                        modifier = Modifier
+                            .height(40.dp)
+                            .statePulse(isLiked, squash = 0.85f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = if (issue.likes > 0) 13.dp else 11.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                contentDescription = stringResource(
+                                    if (isLiked) R.string.detail_btn_unlike else R.string.detail_btn_like
+                                ),
+                                tint = likeIconTint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (issue.likes > 0) {
+                                Text(
+                                    text = "${issue.likes}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = likeIconTint
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = { shareIssue(context, issue.ticketId, issue.title) },
+                        shape = CircleShape,
+                        color = actionBg,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.detail_share),
+                                tint = actionContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1013,9 +1111,8 @@ private fun IssueRepliesSection(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
@@ -1041,31 +1138,38 @@ private fun IssueRepliesSection(
                 )
             }
 
-            // Chat canvas
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (items.isEmpty()) {
-                    val emptyPrompt = when {
-                        isAdmin -> stringResource(R.string.detail_replies_empty_admin)
-                        isReporter -> stringResource(R.string.detail_replies_empty_reporter)
-                        else -> stringResource(R.string.detail_replies_empty_public)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp, horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = emptyPrompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
+            if (items.isEmpty()) {
+                val emptyPrompt = when {
+                    isAdmin -> stringResource(R.string.detail_replies_empty_admin)
+                    isReporter -> stringResource(R.string.detail_replies_empty_reporter)
+                    else -> stringResource(R.string.detail_replies_empty_public)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Forum,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = emptyPrompt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                // Chat thread canvas (only shown once messages exist)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
