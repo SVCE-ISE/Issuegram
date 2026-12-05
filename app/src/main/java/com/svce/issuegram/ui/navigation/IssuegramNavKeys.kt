@@ -13,6 +13,9 @@ data object MapKey : NavKey
 data object CameraKey : NavKey
 
 @Serializable
+data object MapPickerKey : NavKey
+
+@Serializable
 data object NotificationsKey : NavKey
 
 @Serializable

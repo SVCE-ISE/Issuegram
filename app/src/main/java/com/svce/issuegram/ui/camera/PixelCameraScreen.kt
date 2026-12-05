@@ -146,6 +146,10 @@ private val REPORT_CATEGORIES = listOf(
 fun PixelCameraScreen(
     modifier: Modifier = Modifier,
     isPosting: Boolean = false,
+    initialPickedUri: String? = null,
+    initialPickedRequestId: Int = 0,
+    onConsumeInitialPickedUri: () -> Unit = {},
+    onBack: () -> Unit = {},
     pickedLatitude: Double? = null,
     pickedLongitude: Double? = null,
     pickedLocationRequestId: Int = 0,
@@ -180,7 +184,36 @@ fun PixelCameraScreen(
     var lensFacing by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
     var canSwitchLens by remember { mutableStateOf(false) }
 
-    LaunchedEffect(context) {
+    var isShutterTriggered by remember { mutableStateOf(false) }
+    var startedFromGallery by rememberSaveable { mutableStateOf(!initialPickedUri.isNullOrBlank()) }
+    var isPhotoCaptured by rememberSaveable {
+        mutableStateOf(
+            !initialPickedUri.isNullOrBlank() ||
+                restoredDraft.photoPath != null ||
+                restoredDraft.pickedUri != null
+        )
+    }
+    var capturedPhotoPath by rememberSaveable {
+        mutableStateOf(if (!initialPickedUri.isNullOrBlank()) null else restoredDraft.photoPath)
+    }
+    val capturedPhotoFile = remember(capturedPhotoPath) { capturedPhotoPath?.let(::File) }
+    var pickedGalleryPath by rememberSaveable {
+        mutableStateOf(initialPickedUri?.takeIf { it.isNotBlank() } ?: restoredDraft.pickedUri)
+    }
+    val pickedGalleryUri = remember(pickedGalleryPath) { pickedGalleryPath?.let(Uri::parse) }
+
+    LaunchedEffect(initialPickedUri, initialPickedRequestId) {
+        if (!initialPickedUri.isNullOrBlank()) {
+            pickedGalleryPath = initialPickedUri
+            capturedPhotoPath = null
+            startedFromGallery = true
+            isPhotoCaptured = true
+            onConsumeInitialPickedUri()
+        }
+    }
+
+    LaunchedEffect(context, isPhotoCaptured) {
+        if (isPhotoCaptured || cameraProvider != null) return@LaunchedEffect
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             if (cameraMounted) {
@@ -206,13 +239,6 @@ fun PixelCameraScreen(
             cameraProvider?.unbindAll()
         }
     }
-
-    var isShutterTriggered by remember { mutableStateOf(false) }
-    var isPhotoCaptured by rememberSaveable { mutableStateOf(restoredDraft.photoPath != null || restoredDraft.pickedUri != null) }
-    var capturedPhotoPath by rememberSaveable { mutableStateOf(restoredDraft.photoPath) }
-    val capturedPhotoFile = remember(capturedPhotoPath) { capturedPhotoPath?.let(::File) }
-    var pickedGalleryPath by rememberSaveable { mutableStateOf(restoredDraft.pickedUri) }
-    val pickedGalleryUri = remember(pickedGalleryPath) { pickedGalleryPath?.let(Uri::parse) }
 
     var latestGalleryUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -264,7 +290,7 @@ fun PixelCameraScreen(
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isPhotoCaptured) {
         if (!isPhotoCaptured && !hasCameraPermission) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -350,6 +376,7 @@ fun PixelCameraScreen(
         subLocationText = ""
         detectedLat = null
         detectedLon = null
+        startedFromGallery = false
         isPhotoCaptured = false
         onClearPickedLocation()
         // Clear SharedPreferences synchronously before navigation disposes this composable's scope
@@ -371,7 +398,7 @@ fun PixelCameraScreen(
     val backNavState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
     NavigationBackHandler(
         state = backNavState,
-        isBackEnabled = isPhotoCaptured,
+        isBackEnabled = isPhotoCaptured && !startedFromGallery,
         onBackCompleted = {
             if (!isPosting) {
                 isPhotoCaptured = false
@@ -389,6 +416,7 @@ fun PixelCameraScreen(
                     onClick = {
                         resetCameraScreenState()
                         confirmingDraftDiscard = false
+                        onBack()
                     },
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
@@ -516,6 +544,26 @@ fun PixelCameraScreen(
                                     .fillMaxSize()
                                     .background(Color.White.copy(alpha = shutterFlashAlpha))
                             )
+                        }
+
+                        // Close / Back button on viewfinder
+                        Surface(
+                            onClick = onBack,
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(14.dp)
+                                .size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.btn_back),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -803,7 +851,11 @@ fun PixelCameraScreen(
                             navigationIcon = {
                                 IconButton(onClick = {
                                     if (!isPosting) {
-                                        isPhotoCaptured = false
+                                        if (startedFromGallery) {
+                                            onBack()
+                                        } else {
+                                            isPhotoCaptured = false
+                                        }
                                     }
                                 }) {
                                     Icon(
@@ -849,19 +901,30 @@ fun PixelCameraScreen(
                                 OutlinedButton(
                                     onClick = {
                                         if (!isPosting) {
-                                            val oldDraft = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
-                                            capturedPhotoPath = null
-                                            pickedGalleryPath = null
-                                            isPhotoCaptured = false
-                                            if (oldDraft != null) {
-                                                scope.launch(Dispatchers.IO) { oldDraft.delete() }
+                                            if (startedFromGallery && pickedGalleryUri != null) {
+                                                galleryPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            } else {
+                                                val oldDraft = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
+                                                capturedPhotoPath = null
+                                                pickedGalleryPath = null
+                                                startedFromGallery = false
+                                                isPhotoCaptured = false
+                                                if (oldDraft != null) {
+                                                    scope.launch(Dispatchers.IO) { oldDraft.delete() }
+                                                }
                                             }
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.camera_retake),
+                                        text = if (startedFromGallery && pickedGalleryUri != null) {
+                                            "Change photo"
+                                        } else {
+                                            stringResource(R.string.camera_retake)
+                                        },
                                         fontFamily = GoogleSans,
                                         fontWeight = FontWeight.SemiBold
                                     )
