@@ -16,6 +16,7 @@ import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -56,12 +58,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -113,8 +111,6 @@ import com.svce.issuegram.data.local.ReportDraft
 import com.svce.issuegram.data.local.ReportDraftStore
 import com.svce.issuegram.data.location.currentDeviceLocation
 import com.svce.issuegram.data.location.reverseGeocode
-import com.svce.issuegram.data.model.IssueStatus
-import com.svce.issuegram.ui.components.StatusBadge
 import com.svce.issuegram.ui.components.StatusBarIconContrast
 import com.svce.issuegram.ui.motion.IconMotion
 import com.svce.issuegram.ui.motion.iconMotion
@@ -842,36 +838,53 @@ fun PixelCameraScreen(
                         TopAppBar(
                             title = {
                                 Text(
-                                    text = stringResource(R.string.camera_new_report_title),
+                                    text = "New report",
                                     fontFamily = GoogleSans,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(start = 6.dp)
                                 )
                             },
                             navigationIcon = {
-                                IconButton(onClick = {
-                                    if (!isPosting) {
-                                        if (startedFromGallery) {
-                                            onBack()
-                                        } else {
-                                            isPhotoCaptured = false
+                                Surface(
+                                    onClick = {
+                                        if (!isPosting) {
+                                            if (startedFromGallery) {
+                                                onBack()
+                                            } else {
+                                                isPhotoCaptured = false
+                                            }
                                         }
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .padding(start = Spacing.space3)
+                                        .size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                            contentDescription = stringResource(R.string.camera_back_desc),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(19.dp)
+                                        )
                                     }
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                        contentDescription = stringResource(R.string.camera_back_desc),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
                                 }
                             },
                             actions = {
                                 if (issueTitle.isNotBlank() || issueText.isNotBlank() || capturedPhotoPath != null || pickedGalleryPath != null) {
-                                    TextButton(onClick = { confirmingDraftDiscard = true }) {
+                                    TextButton(
+                                        onClick = { confirmingDraftDiscard = true },
+                                        colors = ButtonDefaults.textButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error
+                                        ),
+                                        modifier = Modifier.padding(end = Spacing.space1)
+                                    ) {
                                         Text(
                                             text = stringResource(R.string.camera_discard_short),
                                             fontFamily = GoogleSans,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
@@ -883,52 +896,18 @@ fun PixelCameraScreen(
                     },
                     bottomBar = {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            tonalElevation = 2.dp
+                            color = MaterialTheme.colorScheme.surface
                         ) {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(
                                         start = Spacing.space4,
                                         end = Spacing.space4,
-                                        top = Spacing.space3,
+                                        top = Spacing.space2,
                                         bottom = Spacing.space3 + bottomBarPadding
-                                    ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.space3)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        if (!isPosting) {
-                                            if (startedFromGallery && pickedGalleryUri != null) {
-                                                galleryPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                )
-                                            } else {
-                                                val oldDraft = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
-                                                capturedPhotoPath = null
-                                                pickedGalleryPath = null
-                                                startedFromGallery = false
-                                                isPhotoCaptured = false
-                                                if (oldDraft != null) {
-                                                    scope.launch(Dispatchers.IO) { oldDraft.delete() }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = if (startedFromGallery && pickedGalleryUri != null) {
-                                            "Change photo"
-                                        } else {
-                                            stringResource(R.string.camera_retake)
-                                        },
-                                        fontFamily = GoogleSans,
-                                        fontWeight = FontWeight.SemiBold
                                     )
-                                }
+                            ) {
                                 Button(
                                     onClick = {
                                         val title = issueTitle.trim()
@@ -971,11 +950,14 @@ fun PixelCameraScreen(
                                         }
                                     },
                                     enabled = isPostEnabled,
-                                    modifier = Modifier.weight(2f)
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
                                 ) {
                                     if (isPosting) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             color = MaterialTheme.colorScheme.onPrimary,
                                             strokeWidth = 2.dp
                                         )
@@ -983,12 +965,14 @@ fun PixelCameraScreen(
                                         Text(
                                             text = stringResource(R.string.camera_submitting),
                                             fontFamily = GoogleSans,
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     } else {
                                         Text(
-                                            text = stringResource(R.string.camera_submit_report),
+                                            text = "Submit report",
                                             fontFamily = GoogleSans,
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -1004,16 +988,15 @@ fun PixelCameraScreen(
                             .imePadding()
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = Spacing.space4)
+                            .padding(horizontal = Spacing.space4),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.space4)
                     ) {
-                        Spacer(Modifier.height(Spacing.space1))
-
-                        // 1. Photo: Hero Photo Box (16:10 aspect ratio matching IssueDetailScreen)
+                        // 1. Photo Preview with docked Change / Retake pill
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(16f / 10f)
-                                .clip(MaterialTheme.shapes.extraLarge)
+                                .clip(RoundedCornerShape(24.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1043,58 +1026,80 @@ fun PixelCameraScreen(
                                     )
                                 }
                             }
-                        }
 
-                        Spacer(Modifier.height(Spacing.space3))
-
-                        // Status Badge Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StatusBadge(status = IssueStatus.Open)
-                            Text(
-                                text = stringResource(R.string.camera_draft_badge),
-                                fontFamily = GoogleSans,
-                                style = ExpressiveTextStyles.dataSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Spacer(Modifier.height(Spacing.space4))
-
-                        // 2. Title
-                        OutlinedTextField(
-                            value = issueTitle,
-                            onValueChange = { if (it.length <= 100) issueTitle = it },
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.camera_title_label),
-                                    fontFamily = GoogleSans,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ),
-                            supportingText = {
-                                val titleTrimLen = issueTitle.trim().length
-                                val hint = when {
-                                    titleTrimLen in 1..2 -> "At least 3 characters required"
-                                    titleTrimLen in 3..4 && issueText.trim().isEmpty() -> "Add 2 more chars or fill description"
-                                    else -> stringResource(R.string.camera_counter_format, issueTitle.length, 100)
+                            val isGalleryPhoto = startedFromGallery && pickedGalleryUri != null
+                            Surface(
+                                onClick = {
+                                    if (!isPosting) {
+                                        if (isGalleryPhoto) {
+                                            galleryPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        } else {
+                                            val oldDraft = capturedPhotoFile?.takeIf { it.parentFile?.name == "drafts" }
+                                            capturedPhotoPath = null
+                                            pickedGalleryPath = null
+                                            startedFromGallery = false
+                                            isPhotoCaptured = false
+                                            if (oldDraft != null) {
+                                                scope.launch(Dispatchers.IO) { oldDraft.delete() }
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.62f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isGalleryPhoto) {
+                                            Icons.Rounded.PhotoLibrary
+                                        } else {
+                                            Icons.Outlined.PhotoCamera
+                                        },
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (isGalleryPhoto) "Change" else stringResource(R.string.camera_retake),
+                                        fontFamily = GoogleSans,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
                                 }
+                            }
+                        }
+
+                        // 2. Details (Borderless tonal Title + Description fields)
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = hint,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Details",
+                                    fontFamily = GoogleSans,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val titleTrimLen = issueTitle.trim().length
+                                Text(
+                                    text = when {
+                                        titleTrimLen in 1..2 -> "Min 3 chars"
+                                        titleTrimLen in 3..4 && issueText.trim().isEmpty() -> "Add description"
+                                        else -> "${issueTitle.length}/100"
+                                    },
                                     fontFamily = GoogleSans,
                                     style = ExpressiveTextStyles.dataSmall,
                                     color = if (titleTrimLen in 1..2) {
@@ -1104,88 +1109,135 @@ fun PixelCameraScreen(
                                     }
                                 )
                             }
-                        )
 
-                        Spacer(Modifier.height(Spacing.space3))
-
-                        // 3. Description
-                        OutlinedTextField(
-                            value = issueText,
-                            onValueChange = { if (it.length <= 500) issueText = it },
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.camera_description_label),
-                                    fontFamily = GoogleSans,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            OutlinedTextField(
+                                value = issueTitle,
+                                onValueChange = { if (it.length <= 100) issueTitle = it },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.camera_title_label),
+                                        fontFamily = GoogleSans,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
                                 )
-                            },
-                            minLines = 4,
-                            maxLines = 8,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ),
-                            supportingText = {
+                            )
+
+                            OutlinedTextField(
+                                value = issueText,
+                                onValueChange = { if (it.length <= 500) issueText = it },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.camera_description_label),
+                                        fontFamily = GoogleSans,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                minLines = 3,
+                                maxLines = 7,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                )
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
                                 Text(
-                                    text = stringResource(R.string.camera_counter_format, issueText.length, 500),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "${issueText.length}/500",
                                     fontFamily = GoogleSans,
                                     style = ExpressiveTextStyles.dataSmall,
-                                    color = if (issueText.length >= 450) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        )
-
-                        Spacer(Modifier.height(Spacing.space3))
-
-                        // 4. Category
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.space2)
-                        ) {
-                            categories.forEach { cat ->
-                                val isSelected = cat.equals(selectedCategory, ignoreCase = true)
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { selectedCategory = cat },
-                                    label = {
-                                        Text(
-                                            text = cat,
-                                            fontFamily = GoogleSans,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    leadingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                    color = if (issueText.length >= 450) {
+                                        MaterialTheme.colorScheme.error
                                     } else {
-                                        null
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(Spacing.space3))
+                        // 3. Category (Borderless M3 pill chips)
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+                            Text(
+                                text = "Category",
+                                fontFamily = GoogleSans,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.space2)
+                            ) {
+                                categories.forEach { cat ->
+                                    val isSelected = cat.equals(selectedCategory, ignoreCase = true)
+                                    val chipBg by animateColorAsState(
+                                        targetValue = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
+                                        label = "categoryChipBg"
+                                    )
+                                    val chipContent by animateColorAsState(
+                                        targetValue = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        label = "categoryChipContent"
+                                    )
+                                    Surface(
+                                        onClick = { selectedCategory = cat },
+                                        shape = CircleShape,
+                                        color = chipBg,
+                                        modifier = Modifier.height(38.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = null,
+                                                    tint = chipContent,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = cat,
+                                                fontFamily = GoogleSans,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = chipContent
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
-                        // 5. Location Minimap
+                        // 4. Unified Borderless Location Card (Map Preview + Docked Editable Address)
                         val pinLatLng = remember(detectedLat, detectedLon) {
                             LatLng(detectedLat ?: 12.9716, detectedLon ?: 77.5946)
                         }
@@ -1208,122 +1260,139 @@ fun PixelCameraScreen(
                             )
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .clickable { onRequestPickLocationOnMap() }
-                        ) {
-                            val reportLocationLabel = stringResource(R.string.camera_location_label)
-                            GoogleMap(
-                                modifier = Modifier.fillMaxSize(),
-                                cameraPositionState = minimapCameraState,
-                                uiSettings = minimapUiSettings,
-                                onMapClick = { onRequestPickLocationOnMap() }
-                            ) {
-                                Marker(
-                                    state = rememberUpdatedMarkerState(position = pinLatLng),
-                                    title = reportLocationLabel
-                                )
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
+                            Text(
+                                text = "Location",
+                                fontFamily = GoogleSans,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
 
-                            // Tap to pick on map overlay button
                             Surface(
-                                onClick = { onRequestPickLocationOnMap() },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                                 modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(Spacing.space2)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(24.dp))
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = Spacing.space3, vertical = Spacing.space1),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.space1)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Map,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(172.dp)
+                                            .clickable { onRequestPickLocationOnMap() }
+                                    ) {
+                                        val reportLocationLabel = stringResource(R.string.camera_location_label)
+                                        GoogleMap(
+                                            modifier = Modifier.fillMaxSize(),
+                                            cameraPositionState = minimapCameraState,
+                                            uiSettings = minimapUiSettings,
+                                            onMapClick = { onRequestPickLocationOnMap() }
+                                        ) {
+                                            Marker(
+                                                state = rememberUpdatedMarkerState(position = pinLatLng),
+                                                title = reportLocationLabel
+                                            )
+                                        }
+
+                                        // Borderless tonal Pick on map pill
+                                        Surface(
+                                            onClick = { onRequestPickLocationOnMap() },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Map,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.camera_pick_on_map),
+                                                    fontFamily = GoogleSans,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Docked borderless editable address field
+                                    OutlinedTextField(
+                                        value = currentLocationText,
+                                        onValueChange = { currentLocationText = it },
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.camera_address_label),
+                                                fontFamily = GoogleSans,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        },
+                                        singleLine = false,
+                                        maxLines = 3,
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Place,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (isLocationLoading) {
+                                            {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = Color.Transparent,
+                                            unfocusedBorderColor = Color.Transparent,
+                                            focusedContainerColor = Color.Transparent,
+                                            unfocusedContainerColor = Color.Transparent
+                                        ),
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = GoogleSans)
                                     )
-                                    Text(
-                                        text = stringResource(R.string.camera_pick_on_map),
-                                        fontFamily = GoogleSans,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+
+                                    if (locationError != null) {
+                                        Text(
+                                            text = locationError!!,
+                                            fontFamily = GoogleSans,
+                                            style = ExpressiveTextStyles.dataSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.padding(start = Spacing.space4, end = Spacing.space4, bottom = 12.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(Spacing.space3))
-
-                        // 6. Address
-                        OutlinedTextField(
-                            value = currentLocationText,
-                            onValueChange = { currentLocationText = it },
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.camera_address_label),
-                                    fontFamily = GoogleSans,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            singleLine = false,
-                            maxLines = 3,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Place,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            trailingIcon = if (isLocationLoading) {
-                                {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = GoogleSans),
-                            supportingText = {
-                                val helper = locationError ?: subLocationText.ifBlank {
-                                    if (detectedLat != null && detectedLon != null) {
-                                        String.format(Locale.US, "GPS: %.5f, %.5f", detectedLat, detectedLon)
-                                    } else {
-                                        "Tap map above to adjust location"
-                                    }
-                                }
-                                Text(
-                                    text = helper,
-                                    fontFamily = GoogleSans,
-                                    style = ExpressiveTextStyles.dataSmall,
-                                    color = if (locationError != null) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        )
-
-                        Spacer(Modifier.height(Spacing.space6))
+                        Spacer(Modifier.height(Spacing.space4))
                     }
                 }
             }
