@@ -1068,8 +1068,13 @@ fun ProfileScreen(
                             else -> IssuegramShapeDefaults.middleListItemShape
                         }
 
+                        val canManageIssue = issue.authorId.isNotBlank() &&
+                            activeUser.id.isNotBlank() &&
+                            issue.authorId == activeUser.id
+
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
+                                if (!canManageIssue) return@rememberSwipeToDismissBoxState false
                                 when (value) {
                                     SwipeToDismissBoxValue.StartToEnd -> {
                                         issueToEdit = issue
@@ -1091,8 +1096,8 @@ fun ProfileScreen(
 
                         SwipeToDismissBox(
                             state = dismissState,
-                            enableDismissFromStartToEnd = true,
-                            enableDismissFromEndToStart = true,
+                            enableDismissFromStartToEnd = canManageIssue,
+                            enableDismissFromEndToStart = canManageIssue,
                             backgroundContent = {
                                 val direction = dismissState.dismissDirection
                                 val color = when (direction) {
@@ -1256,54 +1261,65 @@ fun ProfileScreen(
                                         }
                                     }
 
-                                    // Clean trailing menu trigger for Edit / Delete
-                                    var menuExpanded by remember(issue.ticketCode) { mutableStateOf(false) }
-                                    Box {
-                                        IconButton(
-                                            onClick = { menuExpanded = true },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.MoreVert,
-                                                contentDescription = stringResource(R.string.profile_post_actions),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                    // Trailing Edit / Delete menu only for the post's own author (admins cannot edit/delete others' posts)
+                                    if (canManageIssue) {
+                                        var menuExpanded by remember(issue.ticketCode) { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(
+                                                onClick = { menuExpanded = true },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.MoreVert,
+                                                    contentDescription = stringResource(R.string.profile_post_actions),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = menuExpanded,
+                                                onDismissRequest = { menuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.btn_edit)) },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Outlined.Edit, contentDescription = null)
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        issueToEdit = issue
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            stringResource(R.string.btn_delete),
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Outlined.Delete,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        issueToDelete = issue
+                                                    }
+                                                )
+                                            }
                                         }
-                                        DropdownMenu(
-                                            expanded = menuExpanded,
-                                            onDismissRequest = { menuExpanded = false }
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.btn_edit)) },
-                                                leadingIcon = {
-                                                    Icon(Icons.Outlined.Edit, contentDescription = null)
-                                                },
-                                                onClick = {
-                                                    menuExpanded = false
-                                                    issueToEdit = issue
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        stringResource(R.string.btn_delete),
-                                                        color = MaterialTheme.colorScheme.error
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        Icons.Outlined.Delete,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.error
-                                                    )
-                                                },
-                                                onClick = {
-                                                    menuExpanded = false
-                                                    issueToDelete = issue
-                                                }
-                                            )
-                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .padding(end = 8.dp)
+                                                .size(18.dp)
+                                        )
                                     }
                                 }
                             }
