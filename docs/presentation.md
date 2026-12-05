@@ -8,16 +8,16 @@
 
 ## Team Role Distribution
 
-| Speaker | Name | Ownership | Slides | Time |
-| --- | --- | --- | --- | --- |
-| **Member 1** | `[Member 1 Name]` | Problem Statement, Product Concept & Issue Lifecycle | Slides 1–3 | ~2 min |
-| **Member 2** | `[Member 2 Name]` | Android App (`v1.0.6`), Material 3 Expressive UX & Map Clustering | Slides 4–6 | ~2.5 min |
-| **Member 3** | `[Member 3 Name]` | Web Platform (`issuegram.web.app`), Bento UI & Cross-Platform Parity | Slides 7–9 | ~2 min |
-| **Member 4** | `[Member 4 Name]` | Firebase Backend, Security Rules, Performance, Live Demo & Conclusion | Slides 10–12 | ~2.5 min |
+| Speaker | Ownership | Slides | Time |
+| --- | --- | --- | --- |
+| **Member 1** | Problem Statement, Product Concept & Issue Lifecycle | Slides 1–3 | ~2 min |
+| **Member 2** | Android App (`v1.0.6`), Material 3 Expressive UX & Map Clustering | Slides 4–6 | ~2.5 min |
+| **Member 3** | Web Platform (`issuegram.web.app`), Bento UI & Cross-Platform Parity | Slides 7–9 | ~2 min |
+| **Member 4** | Firebase Backend, Security Rules, Performance, Live Demo & Conclusion | Slides 10–12 | ~2.5 min |
 
 ---
 
-## Member 1 — Problem, Vision & Issue Lifecycle (`[Member 1 Name]`)
+## Member 1 — Problem, Vision & Issue Lifecycle
 
 ### Slide 1: Title & Hook
 - **Visual:** Issuegram logo, Android + Web hero mockup, live URL (`issuegram.web.app`) & Release `v1.0.6`.
@@ -40,11 +40,11 @@
     - **Citizens** post photo-verified issues with GPS location, like/share community reports, edit or delete *their own* posts, and reply in their issue's **Chats** thread.
     - **Verified Admins** advance issues step-by-step through the 5-stage lifecycle and post official replies — while remaining strictly blocked from editing or deleting other people's posts.
   - Every status change stamps an immutable milestone (`Open → Acknowledged → Assigned → In Progress → Resolved`) so the community sees real progress.
-- **Handoff:** *"Now `[Member 2 Name]` will walk through how we designed and built the native Android experience."*
+- **Handoff:** *"Next, Member 2 will walk through how we designed and built the native Android experience."*
 
 ---
 
-## Member 2 — Android App & UX Design (`[Member 2 Name]`)
+## Member 2 — Android App & UX Design
 
 ### Slide 4: Android Architecture & Material 3 Expressive
 - **Visual:** Tech stack badges (`Kotlin`, `Jetpack Compose`, `Material 3 Expressive`, `Navigation3`, `Google Maps Compose`, `Firebase SDK`) + side-by-side Light/Dark screenshots.
@@ -66,11 +66,11 @@
   - Scrolling layout flows cleanly from **Hero photo → Description → Status → Location → Chats** with a pinned collapsing top bar.
   - **Chats** keeps citizen–admin communication public and uncluttered: everyone can read, while only the reporter and verified admins can post messages.
   - When an issue reaches **Resolved**, the app locks the timeline and triggers Issuegram's single expressive celebration moment.
-- **Handoff:** *"To make Issuegram accessible from any browser without installing an app, `[Member 3 Name]` will showcase our companion Web platform."*
+- **Handoff:** *"To make Issuegram accessible from any browser without installing an app, Member 3 will showcase our companion Web platform."*
 
 ---
 
-## Member 3 — Companion Web App & Parity (`[Member 3 Name]`)
+## Member 3 — Companion Web App & Parity
 
 ### Slide 7: Web Platform & Tech Stack
 - **Visual:** Full-bleed desktop screenshot of `https://issuegram.web.app` + stack icons (`React`, `TypeScript`, `Vite`, `Tailwind CSS`, `Firebase Hosting`).
@@ -91,11 +91,11 @@
 - **Talking Points:**
   - Uses the **Google Maps JavaScript API** by default with an automatic, lazy-loaded **Leaflet** fallback so the map stays 100% functional even if Maps JS quota or auth fails.
   - Both Google Maps and Leaflet share the exact same HiDPI SVG tangent **teardrop cluster pins** anchored at their bottom tip, adapting automatically to Light, Dark, and Satellite map modes.
-- **Handoff:** *"Finally, `[Member 4 Name]` will cover our Firebase backend, security rules, performance optimizations, and run our live demo."*
+- **Handoff:** *"Finally, Member 4 will cover our Firebase backend, security rules, performance optimizations, and run our live demo."*
 
 ---
 
-## Member 4 — Backend, Security, Performance & Live Demo (`[Member 4 Name]`)
+## Member 4 — Backend, Security, Performance & Live Demo
 
 ### Slide 10: Cloud Firestore Schema & Security Rules
 - **Visual:** Clean 4-collection diagram (`issues`, `issues/{ticketId}/replies`, `users`, `notifications`) + security shield highlights.
