@@ -11,6 +11,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -39,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,7 +71,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,20 +78,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
@@ -126,8 +125,6 @@ import com.svce.issuegram.ui.screens.AlertsViewModel
 import com.svce.issuegram.ui.screens.FeedScreenV6
 import com.svce.issuegram.ui.screens.IssueDetailScreen
 import com.svce.issuegram.ui.screens.IssueDetailViewModel
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 private enum class TopLevelDestination(
     val key: NavKey,
@@ -629,27 +626,29 @@ private fun FloatingNavigationDock(
         }
 
         // Bottom Floating Pill (Feed | Map) + Companion Toggle FAB
-        val density = LocalDensity.current
         val reducedMotion = rememberReducedMotion()
         val haptic = rememberHaptics()
-        val pillSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-        val dpSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+        val fabSpatialFloat = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+        val fabSpatialDp = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
 
-        val tabBounds = remember { mutableStateMapOf<NavKey, Pair<Float, Float>>() }
-        val activeBounds = tabBounds[activeRoute]
-        val indicatorOffsetPx = remember { Animatable(0f) }
-        val indicatorWidthPx = remember { Animatable(0f) }
-        var hasSnappedIndicator by remember { mutableStateOf(false) }
+        val tabWidth = 104.dp
+        val tabGap = 4.dp
+        val activeIndex = TopLevelDestination.entries.indexOfFirst { it.key == activeRoute }.coerceAtLeast(0)
+        val slideProgress = remember { Animatable(activeIndex.toFloat()) }
+        val activePillColor = MaterialTheme.colorScheme.primary
 
-        LaunchedEffect(activeRoute, activeBounds, reducedMotion) {
-            val (targetX, targetWidth) = activeBounds ?: return@LaunchedEffect
-            if (!hasSnappedIndicator || reducedMotion) {
-                indicatorOffsetPx.snapTo(targetX)
-                indicatorWidthPx.snapTo(targetWidth)
-                hasSnappedIndicator = true
+        LaunchedEffect(activeIndex, reducedMotion) {
+            val target = activeIndex.toFloat()
+            if (reducedMotion) {
+                slideProgress.snapTo(target)
             } else {
-                launch { indicatorOffsetPx.animateTo(targetX, animationSpec = pillSpatialSpec) }
-                launch { indicatorWidthPx.animateTo(targetWidth, animationSpec = pillSpatialSpec) }
+                slideProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = 440f
+                    )
+                )
             }
         }
 
@@ -662,93 +661,86 @@ private fun FloatingNavigationDock(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.height(58.dp)
             ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    // Sliding spring active pill indicator behind tab labels (50-tone separation in Light & Dark)
-                    if (indicatorWidthPx.value > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
-                                .width(with(density) { indicatorWidthPx.value.toDp() })
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TopLevelDestination.entries.forEach { destination ->
-                            val selected = activeRoute == destination.key
-                            val pillContent by animateColorAsState(
-                                targetValue = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
-                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                label = "dockTabContent"
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .drawBehind {
+                            val tabWidthPx = tabWidth.toPx()
+                            val gapPx = tabGap.toPx()
+                            val maxOffset = (size.width - tabWidthPx).coerceAtLeast(0f)
+                            val indicatorX = (slideProgress.value * (tabWidthPx + gapPx)).coerceIn(0f, maxOffset)
+                            val radius = size.height / 2f
+                            drawRoundRect(
+                                color = activePillColor,
+                                topLeft = Offset(indicatorX, 0f),
+                                size = Size(tabWidthPx, size.height),
+                                cornerRadius = CornerRadius(radius, radius)
                             )
-                            val longPressModifier = if (destination == TopLevelDestination.Feed && canOpenAdminPanel) {
-                                Modifier.pointerInput(canOpenAdminPanel, adminUnlockedMsg) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                        var endedBeforeTimeout = false
-                                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                            waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                            endedBeforeTimeout = true
-                                        }
-                                        if (!endedBeforeTimeout) {
-                                            onOpenAdminPanel()
-                                            waitForUpOrCancellation(pass = PointerEventPass.Initial)?.consume()
-                                        }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(tabGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TopLevelDestination.entries.forEach { destination ->
+                        val selected = activeRoute == destination.key
+                        val pillContent by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            animationSpec = tween(durationMillis = 180),
+                            label = "dockTabContent"
+                        )
+                        val longPressModifier = if (destination == TopLevelDestination.Feed && canOpenAdminPanel) {
+                            Modifier.pointerInput(canOpenAdminPanel, adminUnlockedMsg) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    var endedBeforeTimeout = false
+                                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                        endedBeforeTimeout = true
+                                    }
+                                    if (!endedBeforeTimeout) {
+                                        onOpenAdminPanel()
+                                        waitForUpOrCancellation(pass = PointerEventPass.Initial)?.consume()
                                     }
                                 }
-                            } else {
-                                Modifier
                             }
+                        } else {
+                            Modifier
+                        }
 
-                            Row(
-                                modifier = longPressModifier
-                                    .onGloballyPositioned { coords ->
-                                        val x = coords.positionInParent().x
-                                        val w = coords.size.width.toFloat()
-                                        if (w > 0f && tabBounds[destination.key] != (x to w)) {
-                                            tabBounds[destination.key] = x to w
-                                        }
+                        Row(
+                            modifier = longPressModifier
+                                .width(tabWidth)
+                                .height(46.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Tab,
+                                    onClick = {
+                                        haptic(ExpressiveHaptic.Tick)
+                                        onSelectTab(destination.key)
                                     }
-                                    .height(46.dp)
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        role = Role.Tab,
-                                        onClick = {
-                                            haptic(ExpressiveHaptic.Tick)
-                                            onSelectTab(destination.key)
-                                        }
-                                    )
-                                    .padding(horizontal = 18.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (selected) destination.selectedIcon else destination.icon,
-                                    contentDescription = null,
-                                    tint = pillContent,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .statePulse(selected, squash = 0.84f)
-                                )
-                                Text(
-                                    text = stringResource(destination.labelRes),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = pillContent
-                                )
-                            }
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (selected) destination.selectedIcon else destination.icon,
+                                contentDescription = null,
+                                tint = pillContent,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .statePulse(selected, squash = 0.86f)
+                            )
+                            Text(
+                                text = stringResource(destination.labelRes),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pillContent
+                            )
                         }
                     }
                 }
@@ -757,7 +749,7 @@ private fun FloatingNavigationDock(
             // Expressive Toggle FAB (+ morphs smoothly to × and CircleShape with spring physics)
             val fabCorner by animateDpAsState(
                 targetValue = if (fabExpanded) 29.dp else 20.dp,
-                animationSpec = dpSpatialSpec,
+                animationSpec = fabSpatialDp,
                 label = "fabCorner"
             )
             val fabBg by animateColorAsState(
@@ -780,7 +772,7 @@ private fun FloatingNavigationDock(
             )
             val fabRotation by animateFloatAsState(
                 targetValue = if (fabExpanded) 45f else 0f,
-                animationSpec = pillSpatialSpec,
+                animationSpec = fabSpatialFloat,
                 label = "fabRotation"
             )
 
