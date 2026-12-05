@@ -29,6 +29,83 @@ object SystemNotificationHelper {
         manager.createNotificationChannel(channel)
     }
 
+    data class NotificationContent(
+        val title: String,
+        val body: String,
+        val subText: String?,
+        val isReply: Boolean
+    )
+
+    internal fun formatNotificationContent(
+        ticketId: String,
+        issueTitle: String,
+        status: IssueStatus,
+        statusHeading: String,
+        defaultBody: String,
+        defaultReplyTitle: String,
+        milestoneTitle: String? = null,
+        kind: String? = null,
+        senderName: String? = null
+    ): NotificationContent {
+        val cleanTicket = ticketId.removePrefix("#").trim()
+        val subText = cleanTicket.takeIf { it.isNotEmpty() }?.let { "#$it" }
+        val isReply = kind.equals("Reply", ignoreCase = true)
+
+        if (isReply) {
+            val rawMessage = milestoneTitle?.trim().orEmpty()
+            val explicitSender = senderName?.trim().orEmpty()
+
+            // Support both explicit senderName and legacy "Sender: message" payloads without duplicating the name.
+            val (resolvedSender, cleanMessage) = if (explicitSender.isNotEmpty()) {
+                val stripped = rawMessage.removePrefix("$explicitSender:").trim()
+                explicitSender to stripped.ifEmpty { rawMessage }
+            } else {
+                val colonIndex = rawMessage.indexOf(':')
+                if (colonIndex in 1..40) {
+                    val parsedSender = rawMessage.substring(0, colonIndex).trim()
+                    val parsedBody = rawMessage.substring(colonIndex + 1).trim()
+                    if (parsedSender.isNotEmpty() && parsedBody.isNotEmpty()) {
+                        parsedSender to parsedBody
+                    } else {
+                        defaultReplyTitle to rawMessage
+                    }
+                } else {
+                    defaultReplyTitle to rawMessage
+                }
+            }
+
+            return NotificationContent(
+                title = resolvedSender.ifBlank { defaultReplyTitle },
+                body = cleanMessage.ifBlank { issueTitle.trim().ifBlank { defaultBody } },
+                subText = subText,
+                isReply = true
+            )
+        }
+
+        val cleanIssueTitle = issueTitle.trim().takeIf {
+            it.isNotEmpty() && !it.equals(cleanTicket, ignoreCase = true)
+        }
+        val fallbackBody = milestoneTitle?.trim()?.removePrefix("Status updated:")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: defaultBody
+
+        return NotificationContent(
+            title = statusHeading,
+            body = cleanIssueTitle ?: fallbackBody,
+            subText = subText,
+            isReply = false
+        )
+    }
+
+    private fun statusHeadingRes(status: IssueStatus): Int = when (status) {
+        IssueStatus.Open -> R.string.notif_status_open
+        IssueStatus.Acknowledged -> R.string.notif_status_acknowledged
+        IssueStatus.Assigned -> R.string.notif_status_assigned
+        IssueStatus.InProgress -> R.string.notif_status_in_progress
+        IssueStatus.Resolved -> R.string.notif_status_resolved
+        IssueStatus.Reopened -> R.string.notif_status_reopened
+    }
+
     fun showStatusUpdateNotification(
         context: Context,
         ticketId: String,
@@ -36,7 +113,8 @@ object SystemNotificationHelper {
         status: IssueStatus,
         milestoneTitle: String? = null,
         kind: String? = null,
-        notificationKey: String? = null
+        notificationKey: String? = null,
+        senderName: String? = null
     ) {
         val cleanKey = notificationKey?.trim()?.takeIf { it.isNotEmpty() }
         if (cleanKey != null && !shownNotificationKeys.add(cleanKey)) {
@@ -58,33 +136,40 @@ object SystemNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val isReply = kind.equals("Reply", ignoreCase = true)
-        val statusName = context.getString(status.labelRes)
-        val detail = milestoneTitle?.takeIf { it.isNotBlank() }
-            ?: context.getString(R.string.notif_default_milestone)
-
-        val contentTitle = if (isReply) {
-            if (cleanTicket.isNotBlank()) "New reply · #$cleanTicket" else "New reply"
-        } else {
-            context.getString(R.string.notif_status_updated_title, statusName)
-        }
-        val contentText = if (isReply) {
-            detail
-        } else {
-            context.getString(R.string.notif_content_format, cleanTicket, detail, statusName)
-        }
+        val formatted = formatNotificationContent(
+            ticketId = cleanTicket,
+            issueTitle = issueTitle,
+            status = status,
+            statusHeading = context.getString(statusHeadingRes(status)),
+            defaultBody = context.getString(R.string.notif_default_milestone),
+            defaultReplyTitle = context.getString(R.string.notif_reply_default_title),
+            milestoneTitle = milestoneTitle,
+            kind = kind,
+            senderName = senderName
+        )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_report_alert)
             .setColor(0xFFA8330F.toInt())
-            .setContentTitle(contentTitle)
-            .setContentText(contentText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$issueTitle\n$contentText"))
+            .setContentTitle(formatted.title)
+            .setContentText(formatted.body)
+            .setCategory(
+                if (formatted.isReply) {
+                    NotificationCompat.CATEGORY_MESSAGE
+                } else {
+                    NotificationCompat.CATEGORY_STATUS
+                }
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+
+        formatted.subText?.let { builder.setSubText(it) }
+        if (formatted.body.length > 48 || formatted.body.contains('\n')) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(formatted.body))
+        }
 
         try {
             val notificationManager = NotificationManagerCompat.from(context)

@@ -214,9 +214,14 @@
     <string name="detail_status_advance_hint">Tap %1$s to advance timeline (cannot revert once updated)</string>
     <string name="detail_status_locked_resolved">Issue resolved — status timeline is permanently locked.</string>
 
-    <string name="notif_channel_name">Civic Issue Updates</string>
-    <string name="notif_channel_desc">Notifications for civic issue status and milestone transitions</string>
-    <string name="notif_default_milestone">Milestone transition recorded</string>
-    <string name="notif_status_updated_title">Issuegram: Status Updated to %1$s</string>
-    <string name="notif_content_format">%1$s: %2$s (%3$s)</string>
+    <string name="notif_channel_name">Issue Updates &amp; Replies</string>
+    <string name="notif_channel_desc">Status updates and replies on your civic reports</string>
+    <string name="notif_default_milestone">Your report was updated</string>
+    <string name="notif_reply_default_title">New reply</string>
+    <string name="notif_status_open">Report Opened</string>
+    <string name="notif_status_acknowledged">Report Acknowledged</string>
+    <string name="notif_status_assigned">Report Assigned</string>
+    <string name="notif_status_in_progress">Work In Progress</string>
+    <string name="notif_status_resolved">Report Resolved</string>
+    <string name="notif_status_reopened">Report Reopened</string>
 </resources>

@@ -5,14 +5,35 @@ const { getMessaging } = require("firebase-admin/messaging");
 
 initializeApp();
 
-const STATUS_LABELS = {
-  Open: "Open",
-  Acknowledged: "Acknowledged",
-  Assigned: "Assigned",
-  InProgress: "In Progress",
-  Resolved: "Resolved",
-  Reopened: "Reopened",
+const STATUS_HEADINGS = {
+  Open: "Report Opened",
+  Acknowledged: "Report Acknowledged",
+  Assigned: "Report Assigned",
+  InProgress: "Work In Progress",
+  Resolved: "Report Resolved",
+  Reopened: "Report Reopened",
 };
+
+function parseReplyPayload(rawSender, rawMessage) {
+  const explicitSender = String(rawSender || "").trim();
+  const messageText = String(rawMessage || "").trim();
+  if (explicitSender) {
+    const prefix = `${explicitSender}:`;
+    const body = messageText.startsWith(prefix)
+      ? messageText.slice(prefix.length).trim()
+      : messageText;
+    return { senderName: explicitSender, replyBody: body || messageText };
+  }
+  const colonIdx = messageText.indexOf(":");
+  if (colonIdx > 0 && colonIdx <= 40) {
+    const parsedSender = messageText.slice(0, colonIdx).trim();
+    const parsedBody = messageText.slice(colonIdx + 1).trim();
+    if (parsedSender && parsedBody) {
+      return { senderName: parsedSender, replyBody: parsedBody };
+    }
+  }
+  return { senderName: "", replyBody: messageText };
+}
 
 /**
  * Cloud Functions (Gen 2) Eventarc trigger for `notifications/{notifId}` creation.
@@ -45,29 +66,29 @@ functions.cloudEvent("sendIssueStatusPush", async (cloudEvent) => {
   }
 
   const ticketId = String(data.ticketId || "").replace(/^#/, "").trim();
-  const kind = String(data.kind || "StatusUpdate");
+  const kind = String(data.kind || "Status");
   const isReply = kind.toLowerCase() === "reply";
   const rawStatus = String(data.status || "Open");
-  const statusLabel = STATUS_LABELS[rawStatus] || rawStatus;
-  const issueTitle = String(data.issueTitle || data.title || ticketId || "Issuegram");
-  const detail = String(data.message || issueTitle || "Your issue was updated");
+  const statusHeading = STATUS_HEADINGS[rawStatus] || `Report ${rawStatus}`;
+  const issueTitle = String(data.issueTitle || data.title || "").trim();
+  const rawDetail = String(data.message || "").trim();
+
+  const { senderName, replyBody } = isReply
+    ? parseReplyPayload(data.senderName, rawDetail)
+    : { senderName: "", replyBody: "" };
 
   const title = isReply
-    ? ticketId
-      ? `New reply · #${ticketId}`
-      : "New reply on your report"
-    : `Issuegram · ${statusLabel}`;
+    ? senderName || "New reply"
+    : statusHeading;
 
   const body = isReply
-    ? detail
-    : ticketId
-      ? `#${ticketId}: ${detail}`
-      : detail;
+    ? replyBody || issueTitle || "New reply on your report"
+    : issueTitle || rawDetail.replace(/^Status updated:\s*/i, "") || "Your report was updated";
 
   try {
     // High-priority data-only FCM message so Android ALWAYS invokes
     // IssuegramMessagingService.onMessageReceived() (even when backgrounded/killed),
-    // enforcing signed-in user / actorId / targetUserId checks and proper status formatting.
+    // enforcing signed-in user / actorId / targetUserId checks and clean formatting.
     const messageId = await getMessaging().send({
       token: fcmToken,
       android: {
@@ -79,13 +100,13 @@ functions.cloudEvent("sendIssueStatusPush", async (cloudEvent) => {
         kind,
         ticketId,
         status: rawStatus,
-        statusLabel,
+        senderName,
         userId: String(data.userId || ""),
         actorId: String(data.actorId || ""),
         issueTitle,
         title,
         body,
-        message: detail,
+        message: isReply ? replyBody || rawDetail : rawDetail,
       },
     });
     console.log(`Sent FCM push ${messageId} for notification ${notifId} to user ${data.userId}`);

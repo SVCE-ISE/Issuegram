@@ -48,13 +48,20 @@ class FirestoreNotificationRemoteDataSource(
 
         val isRead = (data["isRead"] as? Boolean == true) || isLocallyRead(id)
 
+        val rawMessage = (data["message"] as? String ?: "").trim()
+        val cleanMessage = if (kind == AlertKind.Status) {
+            rawMessage.removePrefix("Status updated:").trim()
+        } else {
+            rawMessage
+        }
+
         return Notification(
             id = id,
             ticketId = (data["ticketId"] as? String ?: "").removePrefix("#"),
             issueTitle = data["issueTitle"] as? String ?: (data["title"] as? String ?: "Notification"),
             kind = kind,
             status = status,
-            message = data["message"] as? String ?: "",
+            message = cleanMessage,
             createdAt = time,
             isUnread = !isRead
         )

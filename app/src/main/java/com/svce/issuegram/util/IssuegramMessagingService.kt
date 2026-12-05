@@ -56,6 +56,7 @@ class IssuegramMessagingService : FirebaseMessagingService() {
         val detail = data["message"] ?: message.notification?.body
         val kind = data["kind"]
         val notifId = data["notifId"]?.takeIf { it.isNotBlank() }
+        val senderName = data["senderName"]?.takeIf { it.isNotBlank() }
 
         SystemNotificationHelper.showStatusUpdateNotification(
             context = applicationContext,
@@ -64,7 +65,8 @@ class IssuegramMessagingService : FirebaseMessagingService() {
             status = status,
             milestoneTitle = detail,
             kind = kind,
-            notificationKey = notifId
+            notificationKey = notifId,
+            senderName = senderName
         )
     }
 }

@@ -362,8 +362,14 @@ class FirestoreIssueRemoteDataSource(
             val currentActorId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
             val (reporterId, issueTitle) = issueMeta
             if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentActorId)) {
-                val activeMilestone = milestones.lastOrNull { it.isCompleted }
-                val milestoneDetail = activeMilestone?.title ?: "Status changed to ${status.name}"
+                val statusMessage = when (status) {
+                    IssueStatus.Open -> "Report submitted"
+                    IssueStatus.Acknowledged -> "Acknowledged by authority"
+                    IssueStatus.Assigned -> "Assigned to field team"
+                    IssueStatus.InProgress -> "Work is now in progress"
+                    IssueStatus.Resolved -> "Marked as resolved"
+                    IssueStatus.Reopened -> "Reopened for review"
+                }
 
                 val notifDoc = hashMapOf<String, Any>(
                     "ticketId" to cleanTicketId,
@@ -372,7 +378,7 @@ class FirestoreIssueRemoteDataSource(
                     "issueTitle" to issueTitle,
                     "status" to status.name,
                     "kind" to "Status",
-                    "message" to "Status updated: $milestoneDetail",
+                    "message" to statusMessage,
                     "createdAt" to Instant.now().toString(),
                     "isRead" to false
                 )
@@ -469,6 +475,7 @@ class FirestoreIssueRemoteDataSource(
                         "ticketId" to cleanTicketId,
                         "userId" to reporterId,
                         "actorId" to currentUser.uid,
+                        "senderName" to resolvedName,
                         "title" to issueTitle,
                         "issueTitle" to issueTitle,
                         "status" to issueStatus,
