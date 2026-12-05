@@ -987,14 +987,14 @@ fun PixelCameraScreen(
                             .consumeWindowInsets(innerPadding)
                             .imePadding()
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = Spacing.space4),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.space4)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // 1. Photo Preview with docked Change / Retake pill
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = Spacing.space4)
                                 .aspectRatio(16f / 10f)
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -1079,37 +1079,12 @@ fun PixelCameraScreen(
                             }
                         }
 
-                        // 2. Details (Borderless tonal Title + Description fields)
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Details",
-                                    fontFamily = GoogleSans,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                val titleTrimLen = issueTitle.trim().length
-                                Text(
-                                    text = when {
-                                        titleTrimLen in 1..2 -> "Min 3 chars"
-                                        titleTrimLen in 3..4 && issueText.trim().isEmpty() -> "Add description"
-                                        else -> "${issueTitle.length}/100"
-                                    },
-                                    fontFamily = GoogleSans,
-                                    style = ExpressiveTextStyles.dataSmall,
-                                    color = if (titleTrimLen in 1..2) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-
+                        // 2. Borderless tonal Title + Description fields (counters appear inline only once typing)
+                        Column(
+                            modifier = Modifier.padding(horizontal = Spacing.space4),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val titleTrimLen = issueTitle.trim().length
                             OutlinedTextField(
                                 value = issueTitle,
                                 onValueChange = { if (it.length <= 100) issueTitle = it },
@@ -1119,6 +1094,27 @@ fun PixelCameraScreen(
                                         fontFamily = GoogleSans,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                },
+                                trailingIcon = if (issueTitle.isNotEmpty()) {
+                                    {
+                                        Text(
+                                            text = if (titleTrimLen in 1..2) {
+                                                "Min 3"
+                                            } else {
+                                                "${issueTitle.length}/100"
+                                            },
+                                            fontFamily = GoogleSans,
+                                            style = ExpressiveTextStyles.dataSmall,
+                                            color = if (titleTrimLen in 1..2) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(end = 12.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
                                 },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
@@ -1132,106 +1128,99 @@ fun PixelCameraScreen(
                                 )
                             )
 
-                            OutlinedTextField(
-                                value = issueText,
-                                onValueChange = { if (it.length <= 500) issueText = it },
-                                placeholder = {
-                                    Text(
-                                        text = stringResource(R.string.camera_description_label),
-                                        fontFamily = GoogleSans,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = issueText,
+                                    onValueChange = { if (it.length <= 500) issueText = it },
+                                    placeholder = {
+                                        Text(
+                                            text = stringResource(R.string.camera_description_label),
+                                            fontFamily = GoogleSans,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    minLines = 3,
+                                    maxLines = 7,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
                                     )
-                                },
-                                minLines = 3,
-                                maxLines = 7,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = GoogleSans),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
                                 )
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                Text(
-                                    text = "${issueText.length}/500",
-                                    fontFamily = GoogleSans,
-                                    style = ExpressiveTextStyles.dataSmall,
-                                    color = if (issueText.length >= 450) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
+                                if (issueText.isNotEmpty()) {
+                                    Text(
+                                        text = "${issueText.length}/500",
+                                        fontFamily = GoogleSans,
+                                        style = ExpressiveTextStyles.dataSmall,
+                                        color = if (issueText.length >= 450) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 14.dp, bottom = 10.dp)
+                                    )
+                                }
                             }
                         }
 
-                        // 3. Category (Borderless M3 pill chips)
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
-                            Text(
-                                text = "Category",
-                                fontFamily = GoogleSans,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.space2)
-                            ) {
-                                categories.forEach { cat ->
-                                    val isSelected = cat.equals(selectedCategory, ignoreCase = true)
-                                    val chipBg by animateColorAsState(
-                                        targetValue = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
-                                        },
-                                        label = "categoryChipBg"
-                                    )
-                                    val chipContent by animateColorAsState(
-                                        targetValue = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        label = "categoryChipContent"
-                                    )
-                                    Surface(
-                                        onClick = { selectedCategory = cat },
-                                        shape = CircleShape,
-                                        color = chipBg,
-                                        modifier = Modifier.height(38.dp)
+                        // 3. Edge-to-edge borderless M3 Category pill chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = Spacing.space4),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.space2)
+                        ) {
+                            categories.forEach { cat ->
+                                val isSelected = cat.equals(selectedCategory, ignoreCase = true)
+                                val chipBg by animateColorAsState(
+                                    targetValue = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    label = "categoryChipBg"
+                                )
+                                val chipContent by animateColorAsState(
+                                    targetValue = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    label = "categoryChipContent"
+                                )
+                                Surface(
+                                    onClick = { selectedCategory = cat },
+                                    shape = CircleShape,
+                                    color = chipBg,
+                                    modifier = Modifier.height(38.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (isSelected) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Check,
-                                                    contentDescription = null,
-                                                    tint = chipContent,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = cat,
-                                                fontFamily = GoogleSans,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = chipContent
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = chipContent,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
+                                        Text(
+                                            text = cat,
+                                            fontFamily = GoogleSans,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = chipContent
+                                        )
                                     }
                                 }
                             }
@@ -1260,139 +1249,130 @@ fun PixelCameraScreen(
                             )
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.space2)) {
-                            Text(
-                                text = "Location",
-                                fontFamily = GoogleSans,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(24.dp))
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(172.dp)
-                                            .clickable { onRequestPickLocationOnMap() }
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Spacing.space4)
+                                .clip(RoundedCornerShape(24.dp))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(172.dp)
+                                        .clickable { onRequestPickLocationOnMap() }
+                                ) {
+                                    val reportLocationLabel = stringResource(R.string.camera_location_label)
+                                    GoogleMap(
+                                        modifier = Modifier.fillMaxSize(),
+                                        cameraPositionState = minimapCameraState,
+                                        uiSettings = minimapUiSettings,
+                                        onMapClick = { onRequestPickLocationOnMap() }
                                     ) {
-                                        val reportLocationLabel = stringResource(R.string.camera_location_label)
-                                        GoogleMap(
-                                            modifier = Modifier.fillMaxSize(),
-                                            cameraPositionState = minimapCameraState,
-                                            uiSettings = minimapUiSettings,
-                                            onMapClick = { onRequestPickLocationOnMap() }
-                                        ) {
-                                            Marker(
-                                                state = rememberUpdatedMarkerState(position = pinLatLng),
-                                                title = reportLocationLabel
-                                            )
-                                        }
-
-                                        // Borderless tonal Pick on map pill
-                                        Surface(
-                                            onClick = { onRequestPickLocationOnMap() },
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(10.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Map,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.camera_pick_on_map),
-                                                    fontFamily = GoogleSans,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Docked borderless editable address field
-                                    OutlinedTextField(
-                                        value = currentLocationText,
-                                        onValueChange = { currentLocationText = it },
-                                        placeholder = {
-                                            Text(
-                                                text = stringResource(R.string.camera_address_label),
-                                                fontFamily = GoogleSans,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        },
-                                        singleLine = false,
-                                        maxLines = 3,
-                                        leadingIcon = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Place,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                            }
-                                        },
-                                        trailingIcon = if (isLocationLoading) {
-                                            {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = Color.Transparent,
-                                            unfocusedBorderColor = Color.Transparent,
-                                            focusedContainerColor = Color.Transparent,
-                                            unfocusedContainerColor = Color.Transparent
-                                        ),
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = GoogleSans)
-                                    )
-
-                                    if (locationError != null) {
-                                        Text(
-                                            text = locationError!!,
-                                            fontFamily = GoogleSans,
-                                            style = ExpressiveTextStyles.dataSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.padding(start = Spacing.space4, end = Spacing.space4, bottom = 12.dp)
+                                        Marker(
+                                            state = rememberUpdatedMarkerState(position = pinLatLng),
+                                            title = reportLocationLabel
                                         )
                                     }
+
+                                    // Borderless tonal Pick on map pill
+                                    Surface(
+                                        onClick = { onRequestPickLocationOnMap() },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Map,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.camera_pick_on_map),
+                                                fontFamily = GoogleSans,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Docked borderless editable address field
+                                OutlinedTextField(
+                                    value = currentLocationText,
+                                    onValueChange = { currentLocationText = it },
+                                    placeholder = {
+                                        Text(
+                                            text = stringResource(R.string.camera_address_label),
+                                            fontFamily = GoogleSans,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    singleLine = false,
+                                    maxLines = 3,
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Place,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (isLocationLoading) {
+                                        {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = Color.Transparent,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent
+                                    ),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = GoogleSans)
+                                )
+
+                                if (locationError != null) {
+                                    Text(
+                                        text = locationError!!,
+                                        fontFamily = GoogleSans,
+                                        style = ExpressiveTextStyles.dataSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.padding(start = Spacing.space4, end = Spacing.space4, bottom = 12.dp)
+                                    )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(Spacing.space4))
+                        Spacer(Modifier.height(Spacing.space3))
                     }
                 }
             }
