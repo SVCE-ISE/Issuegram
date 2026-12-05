@@ -15,18 +15,23 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -64,6 +69,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
@@ -73,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -166,7 +173,10 @@ fun FeedScreenV6(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val centeredBodyHeight = (maxHeight - topStatusInset - 72.dp - bottomBarPadding).coerceAtLeast(220.dp)
+
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -193,34 +203,40 @@ fun FeedScreenV6(
                             .statusBarsPadding()
                             .padding(horizontal = Spacing.space4, vertical = Spacing.space2)
                     ) {
-                        // Top Left: Alerts (48dp accessible target)
+                        // Top Left: Compact accent cookie Alerts button (44dp tap target, 38dp cookie)
                         val unreadWiggleTrigger = if (hasUnread) 1 else 0
-                        Surface(
-                            onClick = onAlertsClick,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .align(Alignment.CenterStart)
+                                .clip(cookieLikeShape)
+                                .clickable(role = Role.Button, onClick = onAlertsClick),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(cookieLikeShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.NotificationsNone,
                                     contentDescription = stringResource(R.string.tab_notifications),
-                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(19.dp)
                                         .iconMotion(unreadWiggleTrigger, IconMotion.Wiggle)
                                 )
-                                if (hasUnread) {
-                                    PulsingDot(
-                                        color = MaterialTheme.colorScheme.error,
-                                        size = 9.dp,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = (-10).dp, y = 10.dp)
-                                    )
-                                }
+                            }
+                            if (hasUnread) {
+                                PulsingDot(
+                                    color = MaterialTheme.colorScheme.error,
+                                    size = 8.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = (-4).dp, y = 4.dp)
+                                )
                             }
                         }
 
@@ -229,39 +245,49 @@ fun FeedScreenV6(
                             painter = painterResource(R.drawable.issuegram),
                             contentDescription = stringResource(R.string.app_name),
                             modifier = Modifier
-                                .height(28.dp)
+                                .height(26.dp)
                                 .align(Alignment.Center),
                             contentScale = ContentScale.Fit,
                             colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
                         )
 
-                        // Top Right: Profile (48dp accessible target)
-                        Surface(
-                            onClick = onProfileClick,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                        // Top Right: Compact accent cookie Profile avatar (44dp tap target, 38dp cookie)
+                        Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .align(Alignment.CenterEnd)
+                                .clip(cookieLikeShape)
+                                .clickable(role = Role.Button, onClick = onProfileClick),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (!userPhotoUrl.isNullOrBlank()) {
-                                val avatarRequest = remember(context, userPhotoUrl) {
-                                    ImageRequest.Builder(context)
-                                        .data(userPhotoUrl)
-                                        .crossfade(true)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = avatarRequest,
-                                    contentDescription = stringResource(R.string.tab_profile),
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(cookieLikeShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .padding(2.5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!userPhotoUrl.isNullOrBlank()) {
+                                    val avatarRequest = remember(context, userPhotoUrl) {
+                                        ImageRequest.Builder(context)
+                                            .data(userPhotoUrl)
+                                            .crossfade(true)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = avatarRequest,
+                                        contentDescription = stringResource(R.string.tab_profile),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(cookieLikeShape)
+                                    )
+                                } else {
                                     Text(
                                         text = userInitials,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
@@ -320,7 +346,7 @@ fun FeedScreenV6(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 120.dp),
+                                .height(centeredBodyHeight),
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator(
@@ -334,14 +360,14 @@ fun FeedScreenV6(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 120.dp),
+                                .height(centeredBodyHeight),
                             contentAlignment = Alignment.Center
                         ) {
                             EmptyState(
                                 icon = Icons.Outlined.BookmarkBorder,
                                 title = stringResource(R.string.my_issues_empty_title),
                                 body = stringResource(R.string.feed_empty_body),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
@@ -369,8 +395,10 @@ fun FeedScreenV6(
                     }
                 }
 
-                item(key = "feed_bottom_spacer", span = { GridItemSpan(maxLineSpan) }) {
-                    Spacer(Modifier.height(Spacing.space8))
+                if (issues.isNotEmpty()) {
+                    item(key = "feed_bottom_spacer", span = { GridItemSpan(maxLineSpan) }) {
+                        Spacer(Modifier.height(Spacing.space8))
+                    }
                 }
             }
         }
