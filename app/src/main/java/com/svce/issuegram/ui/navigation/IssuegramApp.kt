@@ -659,14 +659,14 @@ private fun FloatingNavigationDock(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.height(58.dp)
             ) {
                 Box(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    // Sliding spring active pill indicator behind tab labels
+                    // Sliding spring active pill indicator behind tab labels (50-tone separation in Light & Dark)
                     if (indicatorWidthPx.value > 0f) {
                         Box(
                             modifier = Modifier
@@ -674,7 +674,7 @@ private fun FloatingNavigationDock(
                                 .width(with(density) { indicatorWidthPx.value.toDp() })
                                 .height(46.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                                .background(MaterialTheme.colorScheme.primary)
                         )
                     }
 
@@ -686,9 +686,9 @@ private fun FloatingNavigationDock(
                             val selected = activeRoute == destination.key
                             val pillContent by animateColorAsState(
                                 targetValue = if (selected) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                    MaterialTheme.colorScheme.onPrimary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    MaterialTheme.colorScheme.onPrimaryContainer
                                 },
                                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                 label = "dockTabContent"
