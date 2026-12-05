@@ -191,7 +191,7 @@
     <string name="detail_location_desc">Location</string>
     <string name="detail_reported_by_desc">Reported by</string>
     <string name="detail_date_desc">Date</string>
-    <string name="detail_replies_eyebrow">Conversation</string>
+    <string name="detail_replies_eyebrow">Chats</string>
     <string name="detail_replies_public_badge">Public</string>
     <string name="detail_replies_public_count">Public · %1$d</string>
     <string name="detail_replies_role_admin_inline">Admin</string>

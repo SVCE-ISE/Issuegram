@@ -100,7 +100,6 @@ import com.svce.issuegram.data.model.IssueReply
 import com.svce.issuegram.data.timeline
 import com.svce.issuegram.domain.formatLocationAddress
 import com.svce.issuegram.domain.resolveReporterDisplayName
-import com.svce.issuegram.ui.components.Eyebrow
 import com.svce.issuegram.ui.components.StatusBadge
 import com.svce.issuegram.ui.components.StatusBarIconContrast
 import com.svce.issuegram.ui.components.badgeTone
@@ -467,7 +466,12 @@ fun IssueDetailScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Eyebrow(stringResource(R.string.detail_status_eyebrow))
+                                    Text(
+                                        text = stringResource(R.string.detail_status_eyebrow),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                     StatusBadge(status = issue.status)
                                 }
                                 Timeline(events = timelineEvents, currentStatus = issue.status)
@@ -488,23 +492,7 @@ fun IssueDetailScreen(
                             }
                         }
 
-                        // 3. Real-time Public Conversation Card (borderless tonal)
-                        val isReporter = issue.isMine ||
-                            (currentUser != null && currentUser!!.id.isNotBlank() && issue.reporterId == currentUser!!.id)
-                        IssueRepliesSection(
-                            replies = uiState?.replies.orEmpty(),
-                            currentUserId = currentUser?.id,
-                            isAdmin = isAdmin,
-                            isReporter = isReporter,
-                            isSending = uiState?.isSendingReply == true,
-                            errorMessage = uiState?.replyError,
-                            onClearError = { viewModel?.clearReplyError() },
-                            onSendReply = { text, onSent ->
-                                viewModel?.sendReply(issue.ticketId, text, onSent)
-                            }
-                        )
-
-                        // 4. Unified Borderless Location Card (Map Preview + Docked Address)
+                        // 3. Unified Borderless Location Card (Map Preview + Docked Address)
                         val issueLocation = remember(issue.latitude, issue.longitude) {
                             LatLng(issue.latitude, issue.longitude)
                         }
@@ -618,6 +606,22 @@ fun IssueDetailScreen(
                                 }
                             }
                         }
+
+                        // 4. Real-time Public Conversation Card (at bottom for natural keyboard ergonomics)
+                        val isReporter = issue.isMine ||
+                            (currentUser != null && currentUser!!.id.isNotBlank() && issue.reporterId == currentUser!!.id)
+                        IssueRepliesSection(
+                            replies = uiState?.replies.orEmpty(),
+                            currentUserId = currentUser?.id,
+                            isAdmin = isAdmin,
+                            isReporter = isReporter,
+                            isSending = uiState?.isSendingReply == true,
+                            errorMessage = uiState?.replyError,
+                            onClearError = { viewModel?.clearReplyError() },
+                            onSendReply = { text, onSent ->
+                                viewModel?.sendReply(issue.ticketId, text, onSent)
+                            }
+                        )
 
                         Spacer(Modifier.height(24.dp))
                     }
@@ -1140,7 +1144,12 @@ private fun IssueRepliesSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Eyebrow(stringResource(R.string.detail_replies_eyebrow))
+                Text(
+                    text = stringResource(R.string.detail_replies_eyebrow),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     text = if (replies.isNotEmpty()) {
                         stringResource(R.string.detail_replies_public_count, replies.size)
