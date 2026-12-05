@@ -409,8 +409,8 @@ fun CivicMapScreen(
                                     state = rememberUpdatedMarkerState(position = item.center),
                                     title = "${item.count} ${if (item.count == 1) "issue" else "issues"} in this area",
                                     icon = clusterIcon,
-                                    anchor = Offset(0.5f, 0.5f),
-                                    zIndex = 2f,
+                                    anchor = Offset(0.5f, 1.0f),
+                                    zIndex = 10f,
                                     onClick = {
                                         coroutineScope.launch {
                                             if (item.pins.size == 1) {
@@ -1142,41 +1142,50 @@ private fun createClusterMarkerIcon(
     density: Float
 ): BitmapDescriptor {
     val label = formatClusterCount(count)
-    val coreRadiusDp = when {
-        count >= 100 -> 24f
-        count >= 10 -> 21f
-        else -> 18f
+    val headRadiusDp = when {
+        count >= 100 -> 22f
+        count >= 10 -> 19.5f
+        else -> 17.5f
     }
-    val haloRadiusDp = coreRadiusDp + 7f
-    val sizePx = ((haloRadiusDp * 2f + 4f) * density).toInt().coerceAtLeast(1)
-    val cx = sizePx / 2f
-    val coreRadiusPx = coreRadiusDp * density
-    val haloRadiusPx = haloRadiusDp * density
+    val pointerExtendDp = 10f
+    val padDp = 3f
 
-    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val r = headRadiusDp * density
+    val d = (headRadiusDp + pointerExtendDp) * density
+    val pad = padDp * density
+    val widthPx = ((headRadiusDp * 2f + padDp * 2f) * density).toInt().coerceAtLeast(1)
+    val heightPx = ((headRadiusDp + headRadiusDp + pointerExtendDp + padDp * 2f) * density).toInt().coerceAtLeast(1)
+    val cx = widthPx / 2f
+    val cy = pad + r
+    val tipY = cy + d
+
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    // Translucent outer halo circle
-    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = (fillColorArgb and 0x00FFFFFF) or (0x38 shl 24)
+    // Smooth tangent teardrop pin path so the count badge floats cleanly above the GPS blue dot
+    val betaDeg = Math.toDegrees(kotlin.math.acos((r / d).toDouble().coerceIn(-1.0, 1.0))).toFloat()
+    val startAngle = 90f + betaDeg
+    val sweepAngle = 360f - 2f * betaDeg
+    val headRect = android.graphics.RectF(cx - r, cy - r, cx + r, cy + r)
+    val pinPath = android.graphics.Path().apply {
+        arcTo(headRect, startAngle, sweepAngle, true)
+        lineTo(cx, tipY)
+        close()
     }
-    canvas.drawCircle(cx, cx, haloRadiusPx, haloPaint)
 
-    // Solid primary/resolved inner circle
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = fillColorArgb
     }
-    canvas.drawCircle(cx, cx, coreRadiusPx, fillPaint)
+    canvas.drawPath(pinPath, fillPaint)
 
-    // Theme-matched border ring
     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = strokeColorArgb
         strokeWidth = 2.5f * density
+        strokeJoin = Paint.Join.ROUND
     }
-    canvas.drawCircle(cx, cx, coreRadiusPx, strokePaint)
+    canvas.drawPath(pinPath, strokePaint)
 
     // Bold centered onPrimary / onPositive issue count (WCAG AAA in both Light and Dark)
     val textSizeDp = when {
@@ -1190,7 +1199,7 @@ private fun createClusterMarkerIcon(
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
-    val textBaseline = cx - (textPaint.descent() + textPaint.ascent()) / 2f
+    val textBaseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(label, cx, textBaseline, textPaint)
 
     return BitmapDescriptorFactory.fromBitmap(bitmap)
