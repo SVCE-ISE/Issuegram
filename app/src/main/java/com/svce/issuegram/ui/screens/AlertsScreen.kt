@@ -60,6 +60,7 @@ import com.svce.issuegram.data.AppNotification
 import com.svce.issuegram.ui.components.EmptyState
 import com.svce.issuegram.ui.components.Eyebrow
 import com.svce.issuegram.ui.components.GroupedRow
+import com.svce.issuegram.ui.components.StatusBarProtection
 import com.svce.issuegram.ui.components.badgeTone
 import com.svce.issuegram.ui.components.relativeTime
 import com.svce.issuegram.ui.theme.ExpressiveTextStyles
@@ -184,126 +185,132 @@ fun AlertsScreen(
         )
     }
 
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-        contentPadding = PaddingValues(
-            start = Spacing.space4,
-            end = Spacing.space4,
-            top = topInset + Spacing.space2,
-            bottom = bottomBarPadding + Spacing.space6
-        ),
-        verticalArrangement = Arrangement.spacedBy(Spacing.space0_5)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        item(key = "header", contentType = "header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = Spacing.space3)
-            ) {
-                if (onBack != null) {
-                    Surface(
-                        onClick = onBack,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = stringResource(R.string.btn_back),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(Spacing.space3))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Spacing.space4,
+                end = Spacing.space4,
+                top = topInset + Spacing.space2,
+                bottom = bottomBarPadding + Spacing.space6
+            ),
+            verticalArrangement = Arrangement.spacedBy(Spacing.space0_5)
+        ) {
+            item(key = "header", contentType = "header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Spacing.space3)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Eyebrow(stringResource(R.string.alerts_eyebrow))
-                        Spacer(Modifier.height(Spacing.space2))
-                        Text(
-                            text = stringResource(R.string.alerts_title),
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        AnimatedVisibility(
-                            visible = hasUnread,
-                            enter = fadeIn() + scaleIn(initialScale = 0.9f),
-                            exit = fadeOut() + scaleOut(targetScale = 0.9f)
+                    if (onBack != null) {
+                        Surface(
+                            onClick = onBack,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(44.dp)
                         ) {
-                            TextButton(
-                                onClick = {
-                                    viewModel?.markAllAsRead()
-                                }
-                            ) {
-                                Text(stringResource(R.string.alerts_mark_all_read))
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.btn_back),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                        TextButton(
-                            onClick = { showClearDialog = true },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
+                        Spacer(Modifier.height(Spacing.space3))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Eyebrow(stringResource(R.string.alerts_eyebrow))
+                            Spacer(Modifier.height(Spacing.space2))
+                            Text(
+                                text = stringResource(R.string.alerts_title),
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(stringResource(R.string.alerts_clear_all))
+                            AnimatedVisibility(
+                                visible = hasUnread,
+                                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                                exit = fadeOut() + scaleOut(targetScale = 0.9f)
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        viewModel?.markAllAsRead()
+                                    }
+                                ) {
+                                    Text(stringResource(R.string.alerts_mark_all_read))
+                                }
+                            }
+                            TextButton(
+                                onClick = { showClearDialog = true },
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                )
+                            ) {
+                                Text(stringResource(R.string.alerts_clear_all))
+                            }
+                        }
+                    }
+                }
+            }
+
+            groups.forEach { (bucket, items) ->
+                if (items.isNotEmpty()) {
+                    item(key = "group-$bucket", contentType = "group_header") {
+                        Text(
+                            text = stringResource(
+                                when (bucket) {
+                                    BUCKET_TODAY -> R.string.alerts_group_today
+                                    BUCKET_YESTERDAY -> R.string.alerts_group_yesterday
+                                    else -> R.string.alerts_group_earlier
+                                }
+                            ).toUpperCase(ComposeLocale.current),
+                            style = ExpressiveTextStyles.eyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                start = Spacing.space1,
+                                top = Spacing.space3,
+                                bottom = Spacing.space2
+                            )
+                        )
+                    }
+                    itemsIndexed(
+                        items = items,
+                        key = { _, notification -> notification.id },
+                        contentType = { _, _ -> "alert_row" }
+                    ) { index, notification ->
+                        GroupedRow(
+                            index = index,
+                            count = items.size,
+                            modifier = Modifier.animateItem(),
+                            onClick = {
+                                if (notification.unread) {
+                                    viewModel?.markAsRead(notification.id)
+                                }
+                                onIssueClick(notification.ticketId)
+                            }
+                        ) {
+                            AlertRow(notification)
                         }
                     }
                 }
             }
         }
 
-        groups.forEach { (bucket, items) ->
-            if (items.isNotEmpty()) {
-                item(key = "group-$bucket", contentType = "group_header") {
-                    Text(
-                        text = stringResource(
-                            when (bucket) {
-                                BUCKET_TODAY -> R.string.alerts_group_today
-                                BUCKET_YESTERDAY -> R.string.alerts_group_yesterday
-                                else -> R.string.alerts_group_earlier
-                            }
-                        ).toUpperCase(ComposeLocale.current),
-                        style = ExpressiveTextStyles.eyebrow,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            start = Spacing.space1,
-                            top = Spacing.space3,
-                            bottom = Spacing.space2
-                        )
-                    )
-                }
-                itemsIndexed(
-                    items = items,
-                    key = { _, notification -> notification.id },
-                    contentType = { _, _ -> "alert_row" }
-                ) { index, notification ->
-                    GroupedRow(
-                        index = index,
-                        count = items.size,
-                        modifier = Modifier.animateItem(),
-                        onClick = {
-                            if (notification.unread) {
-                                viewModel?.markAsRead(notification.id)
-                            }
-                            onIssueClick(notification.ticketId)
-                        }
-                    ) {
-                        AlertRow(notification)
-                    }
-                }
-            }
-        }
+        StatusBarProtection(modifier = Modifier.align(Alignment.TopCenter))
     }
 }
 

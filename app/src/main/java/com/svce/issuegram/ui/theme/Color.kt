@@ -26,7 +26,11 @@ val ExpressiveLightColors = lightColorScheme(
     onTertiaryContainer = Color(0xFF2F0A44),
     surface = Color(0xFFFBF6EE),
     onSurface = Color(0xFF1F1A16),
+    surfaceVariant = Color(0xFFEBE2D6),
     onSurfaceVariant = Color(0xFF54463D),
+    surfaceDim = Color(0xFFE4DACD),
+    surfaceBright = Color(0xFFFBF6EE),
+    surfaceTint = Color(0xFFA8330F),
     inverseSurface = Color(0xFF362F2B),
     inverseOnSurface = Color(0xFFFBEEE8),
     error = Color(0xFFBA1A1A),
@@ -61,7 +65,11 @@ val ExpressiveDarkColors = darkColorScheme(
     onTertiaryContainer = Color(0xFFF3DAFF),
     surface = Color(0xFF1A1210),
     onSurface = Color(0xFFF0E1D9),
+    surfaceVariant = Color(0xFF322723),
     onSurfaceVariant = Color(0xFFD8C3B8),
+    surfaceDim = Color(0xFF140D0B),
+    surfaceBright = Color(0xFF3D312C),
+    surfaceTint = Color(0xFFFFB59C),
     inverseSurface = Color(0xFFF0E1D9),
     inverseOnSurface = Color(0xFF362F2B),
     error = Color(0xFFFFB4AB),
@@ -86,6 +94,7 @@ data class ExtendedColors(
     val highlight: Color,
     val onHighlight: Color,
     val positive: Color,
+    val onPositive: Color,
     val positiveContainer: Color,
     val onPositiveContainer: Color
 )
@@ -94,6 +103,7 @@ val ExpressiveLightExtended = ExtendedColors(
     highlight = Color(0xFFFC9500),
     onHighlight = Color(0xFF2B1700),
     positive = Color(0xFF1B6D3B),
+    onPositive = Color(0xFFFFFFFF),
     positiveContainer = Color(0xFFC3EFCF),
     onPositiveContainer = Color(0xFF00210C)
 )
@@ -102,6 +112,7 @@ val ExpressiveDarkExtended = ExtendedColors(
     highlight = Color(0xFFFFB84D),
     onHighlight = Color(0xFF2B1700),
     positive = Color(0xFF7FD9A3),
+    onPositive = Color(0xFF003919),
     positiveContainer = Color(0xFF0F4A28),
     onPositiveContainer = Color(0xFFC3EFCF)
 )

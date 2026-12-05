@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -114,6 +115,7 @@ import com.svce.issuegram.data.location.currentDeviceLocation
 import com.svce.issuegram.data.location.reverseGeocode
 import com.svce.issuegram.data.model.IssueStatus
 import com.svce.issuegram.ui.components.StatusBadge
+import com.svce.issuegram.ui.components.StatusBarIconContrast
 import com.svce.issuegram.ui.motion.IconMotion
 import com.svce.issuegram.ui.motion.iconMotion
 import com.svce.issuegram.ui.motion.statePulse
@@ -383,10 +385,15 @@ fun PixelCameraScreen(
             title = { Text(stringResource(R.string.camera_discard_title), fontFamily = GoogleSans, fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(R.string.camera_discard_body), fontFamily = GoogleSans) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    resetCameraScreenState()
-                    confirmingDraftDiscard = false
-                }) { Text(stringResource(R.string.camera_discard_confirm), fontFamily = GoogleSans) }
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        resetCameraScreenState()
+                        confirmingDraftDiscard = false
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) { Text(stringResource(R.string.camera_discard_confirm), fontFamily = GoogleSans) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { confirmingDraftDiscard = false }) {
@@ -445,15 +452,16 @@ fun PixelCameraScreen(
         }
     }
 
-    // Pixel Material Teal Accent
-    val pixelTeal = Color(0xFFAFC8CD)
-    val pixelDarkText = Color(0xFF0F2A30)
+    StatusBarIconContrast(darkTopSurface = !isPhotoCaptured)
+
+    val modePillBg = MaterialTheme.colorScheme.primaryContainer
+    val modePillContent = MaterialTheme.colorScheme.onPrimaryContainer
     val controlBg = Color(0xFF1E2022)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (isPhotoCaptured) MaterialTheme.colorScheme.surface else Color.Black)
     ) {
         AnimatedContent(
             targetState = isPhotoCaptured,
@@ -540,7 +548,7 @@ fun PixelCameraScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = pixelTeal,
+                                    color = modePillBg,
                                     modifier = Modifier
                                         .height(32.dp)
                                         .width(44.dp)
@@ -552,7 +560,7 @@ fun PixelCameraScreen(
                                         Icon(
                                             painter = painterResource(R.drawable.ic_cam_photo),
                                             contentDescription = stringResource(R.string.camera_photo_mode_desc),
-                                            tint = pixelDarkText,
+                                            tint = modePillContent,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -1001,7 +1009,7 @@ fun PixelCameraScreen(
                                 Text(
                                     text = stringResource(R.string.camera_title_label),
                                     fontFamily = GoogleSans,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             },
                             singleLine = true,
@@ -1045,7 +1053,7 @@ fun PixelCameraScreen(
                                 Text(
                                     text = stringResource(R.string.camera_description_label),
                                     fontFamily = GoogleSans,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             },
                             minLines = 4,
@@ -1199,7 +1207,7 @@ fun PixelCameraScreen(
                                 Text(
                                     text = stringResource(R.string.camera_address_label),
                                     fontFamily = GoogleSans,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             },
                             singleLine = false,

@@ -93,7 +93,7 @@ fun LoginScreen(modifier: Modifier = Modifier, isSigningIn: Boolean = false, onG
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier
@@ -116,7 +116,7 @@ fun LoginScreen(modifier: Modifier = Modifier, isSigningIn: Boolean = false, onG
                         painter = painterResource(R.drawable.ic_issuegram_wordmark),
                         contentDescription = stringResource(R.string.app_name),
                         contentScale = ContentScale.Fit,
-                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground),
+                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
                         modifier = Modifier
                             .width(148.dp)
                             .height(36.dp)
@@ -244,7 +244,7 @@ fun LoginScreen(modifier: Modifier = Modifier, isSigningIn: Boolean = false, onG
             ) {
                 Text(
                     text = stringResource(R.string.login_anonymous_disclaimer),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     textAlign = TextAlign.Center,

@@ -95,6 +95,8 @@ import com.svce.issuegram.data.location.getLastKnownLocation
 import com.svce.issuegram.data.model.CivicIssueDto
 import com.svce.issuegram.domain.displayTime
 import com.svce.issuegram.ui.components.IssuegramMediaImage
+import com.svce.issuegram.ui.components.StatusBarIconContrast
+import com.svce.issuegram.ui.components.StatusBarProtection
 import com.svce.issuegram.ui.theme.Expressive
 import kotlinx.coroutines.launch
 
@@ -327,6 +329,8 @@ fun CivicMapScreen(
         )
     }
 
+    StatusBarIconContrast(darkTopSurface = isSatelliteView)
+
     Box(modifier = modifier.fillMaxSize()) {
         // Real Live Google Map
         GoogleMap(
@@ -361,8 +365,18 @@ fun CivicMapScreen(
 
                 val density = LocalDensity.current.density
                 val activeClusterColor = MaterialTheme.colorScheme.primary.toArgb()
+                val activeClusterContentColor = MaterialTheme.colorScheme.onPrimary.toArgb()
                 val resolvedClusterColor = Expressive.extendedColors.positive.toArgb()
-                val clusterIconCache = remember(activeClusterColor, resolvedClusterColor, density) {
+                val resolvedClusterContentColor = Expressive.extendedColors.onPositive.toArgb()
+                val clusterStrokeColor = MaterialTheme.colorScheme.surface.toArgb()
+                val clusterIconCache = remember(
+                    activeClusterColor,
+                    activeClusterContentColor,
+                    resolvedClusterColor,
+                    resolvedClusterContentColor,
+                    clusterStrokeColor,
+                    density
+                ) {
                     mutableMapOf<String, BitmapDescriptor>()
                 }
 
@@ -378,12 +392,15 @@ fun CivicMapScreen(
                         when (item) {
                             is MapClusterItem.AreaCluster -> {
                                 val badgeColor = if (item.allResolved) resolvedClusterColor else activeClusterColor
+                                val badgeTextColor = if (item.allResolved) resolvedClusterContentColor else activeClusterContentColor
                                 val cacheKey = "${formatClusterCount(item.count)}_${item.allResolved}"
-                                val clusterIcon = remember(cacheKey, badgeColor, density) {
+                                val clusterIcon = remember(cacheKey, badgeColor, badgeTextColor, clusterStrokeColor, density) {
                                     clusterIconCache.getOrPut(cacheKey) {
                                         createClusterMarkerIcon(
                                             count = item.count,
                                             fillColorArgb = badgeColor,
+                                            contentColorArgb = badgeTextColor,
+                                            strokeColorArgb = clusterStrokeColor,
                                             density = density
                                         )
                                     }
@@ -560,7 +577,7 @@ fun CivicMapScreen(
                                         if (selectedFilter == "Active") {
                                             MaterialTheme.colorScheme.onPrimary
                                         } else {
-                                            MaterialTheme.colorScheme.error
+                                            MaterialTheme.colorScheme.primary
                                         },
                                         CircleShape
                                     )
@@ -662,7 +679,11 @@ fun CivicMapScreen(
                             painter = painterResource(R.drawable.ic_map),
                             contentDescription = stringResource(R.string.map_toggle_satellite_desc),
                             modifier = Modifier.size(19.dp),
-                            tint = if (isSatelliteView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            tint = if (isSatelliteView) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                         )
                     }
                 }
@@ -793,6 +814,11 @@ fun CivicMapScreen(
                 }
             }
         }
+
+        StatusBarProtection(
+            color = if (isSatelliteView) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.surface,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 
@@ -934,7 +960,7 @@ private fun MapSelectedIssueCard(
                         Text(
                             text = stringResource(R.string.map_reported_meta, ticketLabel, timeLabel),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1096,7 +1122,7 @@ private fun MapClusterIssueListCard(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1111,6 +1137,8 @@ private fun MapClusterIssueListCard(
 private fun createClusterMarkerIcon(
     count: Int,
     fillColorArgb: Int,
+    contentColorArgb: Int,
+    strokeColorArgb: Int,
     density: Float
 ): BitmapDescriptor {
     val label = formatClusterCount(count)
@@ -1142,22 +1170,22 @@ private fun createClusterMarkerIcon(
     }
     canvas.drawCircle(cx, cx, coreRadiusPx, fillPaint)
 
-    // Crisp white border ring
+    // Theme-matched border ring
     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = android.graphics.Color.WHITE
+        color = strokeColorArgb
         strokeWidth = 2.5f * density
     }
     canvas.drawCircle(cx, cx, coreRadiusPx, strokePaint)
 
-    // Bold centered white issue count
+    // Bold centered onPrimary / onPositive issue count (WCAG AAA in both Light and Dark)
     val textSizeDp = when {
         count >= 100 -> 12f
         count >= 10 -> 13.5f
         else -> 14.5f
     }
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
+        color = contentColorArgb
         textSize = textSizeDp * density
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER

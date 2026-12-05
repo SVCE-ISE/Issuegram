@@ -76,6 +76,7 @@ object SystemNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_report_alert)
+            .setColor(0xFFA8330F.toInt())
             .setContentTitle(contentTitle)
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$issueTitle\n$contentText"))

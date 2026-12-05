@@ -32,16 +32,11 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.AssignmentTurnedIn
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Policy
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,8 +85,10 @@ import androidx.compose.ui.unit.sp
 import com.svce.issuegram.R
 import com.svce.issuegram.data.model.CivicIssueDto
 import com.svce.issuegram.data.model.IssueFlagDto
+import com.svce.issuegram.data.model.IssueStatus
 import com.svce.issuegram.data.model.UserProfileDto
 import com.svce.issuegram.ui.components.IssuegramMediaImage
+import com.svce.issuegram.ui.components.badgeTone
 import com.svce.issuegram.ui.motion.DigitRoll
 import com.svce.issuegram.ui.motion.expressiveEntrance
 import com.svce.issuegram.ui.theme.Expressive
@@ -315,7 +312,7 @@ fun ProfileScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Delete,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -413,7 +410,7 @@ fun ProfileScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Edit,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -558,7 +555,7 @@ fun ProfileScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.surface)
             .statusBarsPadding()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -591,7 +588,7 @@ fun ProfileScreen(
                     text = stringResource(R.string.tab_profile),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
@@ -638,7 +635,7 @@ fun ProfileScreen(
                     fontSize = 20.sp,
                     letterSpacing = 0.3.sp
                 ),
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (isAdminEffective) {
                 Icon(
@@ -801,6 +798,12 @@ fun ProfileScreen(
             val inProgressCount = adminCounts[3]
             val resolvedCount = adminCounts[4]
 
+            val openTone = IssueStatus.Open.badgeTone()
+            val acknowledgedTone = IssueStatus.Acknowledged.badgeTone()
+            val assignedTone = IssueStatus.Assigned.badgeTone()
+            val inProgressTone = IssueStatus.InProgress.badgeTone()
+            val resolvedTone = IssueStatus.Resolved.badgeTone()
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -816,17 +819,17 @@ fun ProfileScreen(
                         modifier = Modifier.weight(1f),
                         count = openCount,
                         label = stringResource(R.string.status_open),
-                        icon = Icons.Outlined.ErrorOutline,
-                        iconTint = MaterialTheme.colorScheme.onErrorContainer,
-                        iconBg = MaterialTheme.colorScheme.errorContainer
+                        icon = openTone.icon,
+                        iconTint = openTone.content,
+                        iconBg = openTone.container
                     )
                     AdminStatusMetricCard(
                         modifier = Modifier.weight(1f),
                         count = acknowledgedCount,
                         label = stringResource(R.string.status_acknowledged),
-                        icon = Icons.Outlined.Schedule,
-                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        iconBg = MaterialTheme.colorScheme.tertiaryContainer
+                        icon = acknowledgedTone.icon,
+                        iconTint = acknowledgedTone.content,
+                        iconBg = acknowledgedTone.container
                     )
                 }
 
@@ -839,17 +842,17 @@ fun ProfileScreen(
                         modifier = Modifier.weight(1f),
                         count = assignedCount,
                         label = stringResource(R.string.status_assigned),
-                        icon = Icons.Outlined.AssignmentTurnedIn,
-                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        iconBg = MaterialTheme.colorScheme.secondaryContainer
+                        icon = assignedTone.icon,
+                        iconTint = assignedTone.content,
+                        iconBg = assignedTone.container
                     )
                     AdminStatusMetricCard(
                         modifier = Modifier.weight(1f),
                         count = inProgressCount,
                         label = stringResource(R.string.status_in_progress),
-                        icon = Icons.Outlined.Build,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        iconBg = MaterialTheme.colorScheme.primaryContainer
+                        icon = inProgressTone.icon,
+                        iconTint = inProgressTone.content,
+                        iconBg = inProgressTone.container
                     )
                 }
 
@@ -858,9 +861,9 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth(),
                     count = resolvedCount,
                     label = stringResource(R.string.status_resolved),
-                    icon = Icons.Outlined.CheckCircle,
-                    iconTint = Expressive.extendedColors.onPositiveContainer,
-                    iconBg = Expressive.extendedColors.positiveContainer
+                    icon = resolvedTone.icon,
+                    iconTint = resolvedTone.content,
+                    iconBg = resolvedTone.container
                 )
             }
         } else {
@@ -1007,7 +1010,7 @@ fun ProfileScreen(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp
                 ),
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "${displayedIssues.size}",
@@ -1246,7 +1249,7 @@ fun ProfileScreen(
                                             Text(
                                                 text = metaLine,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1328,7 +1331,7 @@ fun ProfileScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     ),
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Surface(
                     shape = CircleShape,

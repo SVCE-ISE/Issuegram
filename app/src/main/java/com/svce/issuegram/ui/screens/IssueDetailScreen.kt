@@ -54,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -96,6 +98,7 @@ import com.svce.issuegram.data.timeline
 import com.svce.issuegram.domain.formatLocationAddress
 import com.svce.issuegram.domain.resolveReporterDisplayName
 import com.svce.issuegram.ui.components.Eyebrow
+import com.svce.issuegram.ui.components.StatusBarIconContrast
 import com.svce.issuegram.ui.components.StatusBarProtection
 import com.svce.issuegram.ui.components.badgeTone
 import com.svce.issuegram.ui.components.shareIssue
@@ -203,6 +206,16 @@ fun IssueDetailScreen(
     }
 
     val detailScrollState = rememberScrollState()
+    val heroCollapsePx = with(LocalDensity.current) { 360.dp.toPx() }
+    val isOverHero by remember(heroCollapsePx) {
+        derivedStateOf { detailScrollState.value < heroCollapsePx }
+    }
+    StatusBarIconContrast(darkTopSurface = isOverHero)
+    val statusBarScrimColor by animateColorAsState(
+        targetValue = if (isOverHero) Color.Black else MaterialTheme.colorScheme.surface,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "detailStatusBarScrim"
+    )
     val timelineEvents = remember(issue) { issue.timeline() }
     val scrimBrush = remember {
         Brush.verticalGradient(
@@ -290,7 +303,7 @@ fun IssueDetailScreen(
                         Surface(
                             onClick = onBack,
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.55f),
+                            color = Color.Black.copy(alpha = 0.65f),
                             modifier = Modifier.size(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -312,8 +325,13 @@ fun IssueDetailScreen(
                     ) {
                         val isLiked = uiState?.isLiked ?: false
                         val haptic = rememberHaptics()
+                        val likeContainerColor by animateColorAsState(
+                            targetValue = if (isLiked) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "detailLikeBg"
+                        )
                         val likeIconTint by animateColorAsState(
-                            targetValue = if (isLiked) MaterialTheme.colorScheme.primary else Color.White,
+                            targetValue = if (isLiked) MaterialTheme.colorScheme.onPrimary else Color.White,
                             animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                             label = "detailLikeTint"
                         )
@@ -323,7 +341,7 @@ fun IssueDetailScreen(
                                 viewModel?.toggleLike(issue.ticketId)
                             },
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.55f),
+                            color = likeContainerColor,
                             modifier = Modifier
                                 .size(48.dp)
                                 .statePulse(isLiked, squash = 0.82f)
@@ -343,7 +361,7 @@ fun IssueDetailScreen(
                         Surface(
                             onClick = { shareIssue(context, issue.ticketId, issue.title) },
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.55f),
+                            color = Color.Black.copy(alpha = 0.65f),
                             modifier = Modifier.size(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -629,7 +647,7 @@ fun IssueDetailScreen(
         }
 
         StatusBarProtection(
-            color = Color.Black,
+            color = statusBarScrimColor,
             modifier = Modifier.align(Alignment.TopCenter)
         )
     }
@@ -645,10 +663,13 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         events.forEachIndexed { index, event ->
-            val tone = event.status.badgeTone()
             val isCurrent = index == activeIndex
-            val isPast = index < activeIndex
             val isFuture = index > activeIndex
+            val tone = if (isCurrent && currentStatus == com.svce.issuegram.data.model.IssueStatus.Reopened) {
+                com.svce.issuegram.data.model.IssueStatus.Reopened.badgeTone()
+            } else {
+                event.status.badgeTone()
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top
@@ -664,7 +685,7 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                         label = "timelineDotBg"
                     )
                     val dotTint by animateColorAsState(
-                        targetValue = if (isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else tone.content,
+                        targetValue = if (isFuture) MaterialTheme.colorScheme.onSurfaceVariant else tone.content,
                         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
                         label = "timelineDotTint"
                     )
@@ -686,9 +707,9 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                     if (index != events.lastIndex) {
                         val lineColor by animateColorAsState(
                             targetValue = if (index < activeIndex) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                MaterialTheme.colorScheme.outlineVariant
                             },
                             animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
                             label = "timelineLineColor"
@@ -731,9 +752,13 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                         Text(
                             text = stepLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = when {
+                                isCurrent -> FontWeight.SemiBold
+                                isFuture -> FontWeight.Normal
+                                else -> FontWeight.Medium
+                            },
                             color = if (isFuture) {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             }
@@ -744,7 +769,7 @@ private fun Timeline(events: List<TimelineEvent>, currentStatus: com.svce.issueg
                     Text(
                         text = formatEventTime(event.at),
                         style = ExpressiveTextStyles.dataSmall,
-                        color = if (isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1012,7 +1037,7 @@ private fun IssueRepliesSection(
                         stringResource(R.string.detail_replies_public_badge)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -1037,7 +1062,7 @@ private fun IssueRepliesSection(
                         Text(
                             text = emptyPrompt,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 } else {
@@ -1107,7 +1132,7 @@ private fun IssueRepliesSection(
                 Text(
                     text = stringResource(R.string.detail_replies_readonly_note),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -1131,7 +1156,7 @@ private fun ChatDaySeparator(day: LocalDate) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -1246,7 +1271,7 @@ private fun ChatMessageRow(
                 Text(
                     text = ChatTimeFormatter.format(reply.createdAt).lowercase(Locale.getDefault()),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 3.dp)
                 )
             }
@@ -1298,7 +1323,7 @@ private fun ChatComposer(
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
