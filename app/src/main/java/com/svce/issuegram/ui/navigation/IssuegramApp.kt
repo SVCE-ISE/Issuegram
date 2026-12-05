@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -38,8 +39,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,10 +85,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
@@ -118,6 +126,8 @@ import com.svce.issuegram.ui.screens.AlertsViewModel
 import com.svce.issuegram.ui.screens.FeedScreenV6
 import com.svce.issuegram.ui.screens.IssueDetailScreen
 import com.svce.issuegram.ui.screens.IssueDetailViewModel
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private enum class TopLevelDestination(
     val key: NavKey,
@@ -619,6 +629,30 @@ private fun FloatingNavigationDock(
         }
 
         // Bottom Floating Pill (Feed | Map) + Companion Toggle FAB
+        val density = LocalDensity.current
+        val reducedMotion = rememberReducedMotion()
+        val haptic = rememberHaptics()
+        val pillSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+        val dpSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+
+        val tabBounds = remember { mutableStateMapOf<NavKey, Pair<Float, Float>>() }
+        val activeBounds = tabBounds[activeRoute]
+        val indicatorOffsetPx = remember { Animatable(0f) }
+        val indicatorWidthPx = remember { Animatable(0f) }
+        var hasSnappedIndicator by remember { mutableStateOf(false) }
+
+        LaunchedEffect(activeRoute, activeBounds, reducedMotion) {
+            val (targetX, targetWidth) = activeBounds ?: return@LaunchedEffect
+            if (!hasSnappedIndicator || reducedMotion) {
+                indicatorOffsetPx.snapTo(targetX)
+                indicatorWidthPx.snapTo(targetWidth)
+                hasSnappedIndicator = true
+            } else {
+                launch { indicatorOffsetPx.animateTo(targetX, animationSpec = pillSpatialSpec) }
+                launch { indicatorWidthPx.animateTo(targetWidth, animationSpec = pillSpatialSpec) }
+            }
+        }
+
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -628,83 +662,102 @@ private fun FloatingNavigationDock(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.height(58.dp)
             ) {
-                Row(
+                Box(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    TopLevelDestination.entries.forEach { destination ->
-                        val selected = activeRoute == destination.key
-                        val pillContainer by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                            label = "dockTabBg"
-                        )
-                        val pillContent by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                            label = "dockTabContent"
-                        )
-                        val longPressModifier = if (destination == TopLevelDestination.Feed && canOpenAdminPanel) {
-                            Modifier.pointerInput(canOpenAdminPanel, adminUnlockedMsg) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                    var endedBeforeTimeout = false
-                                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                        endedBeforeTimeout = true
-                                    }
-                                    if (!endedBeforeTimeout) {
-                                        onOpenAdminPanel()
-                                        waitForUpOrCancellation(pass = PointerEventPass.Initial)?.consume()
-                                    }
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
-
-                        Row(
-                            modifier = longPressModifier
+                    // Sliding spring active pill indicator behind tab labels
+                    if (indicatorWidthPx.value > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(indicatorOffsetPx.value.roundToInt(), 0) }
+                                .width(with(density) { indicatorWidthPx.value.toDp() })
                                 .height(46.dp)
                                 .clip(CircleShape)
-                                .background(pillContainer)
-                                .clickable(role = Role.Tab, onClick = { onSelectTab(destination.key) })
-                                .padding(horizontal = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (selected) destination.selectedIcon else destination.icon,
-                                contentDescription = null,
-                                tint = pillContent,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .statePulse(selected, squash = 0.86f)
+                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TopLevelDestination.entries.forEach { destination ->
+                            val selected = activeRoute == destination.key
+                            val pillContent by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                label = "dockTabContent"
                             )
-                            Text(
-                                text = stringResource(destination.labelRes),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = pillContent
-                            )
+                            val longPressModifier = if (destination == TopLevelDestination.Feed && canOpenAdminPanel) {
+                                Modifier.pointerInput(canOpenAdminPanel, adminUnlockedMsg) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        var endedBeforeTimeout = false
+                                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                            waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                            endedBeforeTimeout = true
+                                        }
+                                        if (!endedBeforeTimeout) {
+                                            onOpenAdminPanel()
+                                            waitForUpOrCancellation(pass = PointerEventPass.Initial)?.consume()
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+
+                            Row(
+                                modifier = longPressModifier
+                                    .onGloballyPositioned { coords ->
+                                        val x = coords.positionInParent().x
+                                        val w = coords.size.width.toFloat()
+                                        if (w > 0f && tabBounds[destination.key] != (x to w)) {
+                                            tabBounds[destination.key] = x to w
+                                        }
+                                    }
+                                    .height(46.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Tab,
+                                        onClick = {
+                                            haptic(ExpressiveHaptic.Tick)
+                                            onSelectTab(destination.key)
+                                        }
+                                    )
+                                    .padding(horizontal = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) destination.selectedIcon else destination.icon,
+                                    contentDescription = null,
+                                    tint = pillContent,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .statePulse(selected, squash = 0.84f)
+                                )
+                                Text(
+                                    text = stringResource(destination.labelRes),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = pillContent
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Expressive Toggle FAB (+ morphs smoothly to × and CircleShape)
+            // Expressive Toggle FAB (+ morphs smoothly to × and CircleShape with spring physics)
             val fabCorner by animateDpAsState(
                 targetValue = if (fabExpanded) 29.dp else 20.dp,
-                animationSpec = tween(220),
+                animationSpec = dpSpatialSpec,
                 label = "fabCorner"
             )
             val fabBg by animateColorAsState(
@@ -727,7 +780,7 @@ private fun FloatingNavigationDock(
             )
             val fabRotation by animateFloatAsState(
                 targetValue = if (fabExpanded) 45f else 0f,
-                animationSpec = tween(220),
+                animationSpec = pillSpatialSpec,
                 label = "fabRotation"
             )
 
