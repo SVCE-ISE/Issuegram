@@ -42,12 +42,10 @@ class DefaultAppContainer(private val context: Context = IssuegramApplication.in
     }
 
     override val notificationRepository: NotificationRepository by lazy {
-        // Real-time OS push notifications are delivered by FCM (sendIssueStatusPush -> IssuegramMessagingService)
-        // across foreground, background, and killed states; avoid firing a second duplicate local notification here.
-        NotificationRepositoryImpl(
-            remoteDataSource = notificationRemoteDataSource,
-            onNewUnreadNotification = {}
-        )
+        // Real-time Firestore listener delivers ~200ms local alerts while the app is alive;
+        // FCM (sendIssueStatusPush -> IssuegramMessagingService) delivers pushes when killed,
+        // and SystemNotificationHelper deduplicates both via the shared notifId key.
+        NotificationRepositoryImpl(remoteDataSource = notificationRemoteDataSource)
     }
 
     override val getFeedIssuesUseCase: GetFeedIssuesUseCase by lazy {

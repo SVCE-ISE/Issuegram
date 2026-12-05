@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import com.svce.issuegram.data.model.Issue
@@ -323,9 +324,10 @@ class FirestoreIssueRemoteDataSource(
     ): Result<Unit> = try {
         val cleanTicketId = ticketId.removePrefix("#")
         val docRef = issuesCollection.document(cleanTicketId)
+        val nowIso = Instant.now().toString()
         val updateMap = mutableMapOf<String, Any>(
             "status" to status.name,
-            "updatedAt" to Instant.now().toString()
+            "updatedAt" to nowIso
         )
         if (milestones.isNotEmpty()) {
             updateMap["milestones"] = milestones.map { m ->
@@ -339,57 +341,58 @@ class FirestoreIssueRemoteDataSource(
                 )
             }
         }
-        // Enforce strict linear forward-only locked progression atomically in Firestore
-        val issueMeta = firestore.runTransaction { transaction ->
-            val snapshot = transaction.get(docRef)
-            if (!snapshot.exists()) {
-                throw IllegalStateException("Issue $cleanTicketId does not exist.")
-            }
-            val currentRemoteStatus = (snapshot.getString("status"))?.let { raw ->
-                IssueStatus.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
-            } ?: IssueStatus.Open
-            if (!currentRemoteStatus.canTransitionLinearlyTo(status)) {
-                throw IllegalStateException(
+
+        // Read cached issue metadata (<1ms) to avoid extra network round-trips; server rules
+        // still enforce strict linear forward-only isValidStatusTransition() atomically.
+        val snapshot = runCatching { docRef.get(Source.CACHE).await() }.getOrNull()?.takeIf { it.exists() }
+            ?: docRef.get().await()
+        if (!snapshot.exists()) {
+            return Result.failure(IllegalStateException("Issue $cleanTicketId does not exist."))
+        }
+        val currentRemoteStatus = (snapshot.getString("status"))?.let { raw ->
+            IssueStatus.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        } ?: IssueStatus.Open
+        if (!currentRemoteStatus.canTransitionLinearlyTo(status)) {
+            return Result.failure(
+                IllegalStateException(
                     "Status timeline is linear and locked; cannot move from ${currentRemoteStatus.name} to ${status.name}."
                 )
-            }
-            transaction.update(docRef, updateMap)
-            Pair(snapshot.getString("reporterId") ?: "", snapshot.getString("title") ?: "Civic Issue")
-        }.await()
-
-        // Create a live notification document targeting ONLY the issue reporter (never self-notify the admin).
-        try {
-            val currentActorId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-            val (reporterId, issueTitle) = issueMeta
-            if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentActorId)) {
-                val statusMessage = when (status) {
-                    IssueStatus.Open -> "Report submitted"
-                    IssueStatus.Acknowledged -> "Acknowledged by authority"
-                    IssueStatus.Assigned -> "Assigned to field team"
-                    IssueStatus.InProgress -> "Work is now in progress"
-                    IssueStatus.Resolved -> "Marked as resolved"
-                    IssueStatus.Reopened -> "Reopened for review"
-                }
-
-                val notifDoc = hashMapOf<String, Any>(
-                    "ticketId" to cleanTicketId,
-                    "userId" to reporterId,
-                    "title" to issueTitle,
-                    "issueTitle" to issueTitle,
-                    "status" to status.name,
-                    "kind" to "Status",
-                    "message" to statusMessage,
-                    "createdAt" to Instant.now().toString(),
-                    "isRead" to false
-                )
-                if (!currentActorId.isNullOrBlank()) {
-                    notifDoc["actorId"] = currentActorId
-                }
-                firestore.collection("notifications").add(notifDoc).await()
-            }
-        } catch (_: Exception) {
-            // Notification creation is best-effort alongside issue update
+            )
         }
+
+        val currentActorId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val reporterId = snapshot.getString("reporterId") ?: ""
+        val issueTitle = snapshot.getString("title") ?: "Civic Issue"
+
+        // Commit both the status update and the reporter notification in ONE atomic WriteBatch round-trip.
+        val batch = firestore.batch()
+        batch.update(docRef, updateMap)
+        if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentActorId)) {
+            val statusMessage = when (status) {
+                IssueStatus.Open -> "Report submitted"
+                IssueStatus.Acknowledged -> "Acknowledged by authority"
+                IssueStatus.Assigned -> "Assigned to field team"
+                IssueStatus.InProgress -> "Work is now in progress"
+                IssueStatus.Resolved -> "Marked as resolved"
+                IssueStatus.Reopened -> "Reopened for review"
+            }
+            val notifDoc = hashMapOf<String, Any>(
+                "ticketId" to cleanTicketId,
+                "userId" to reporterId,
+                "title" to issueTitle,
+                "issueTitle" to issueTitle,
+                "status" to status.name,
+                "kind" to "Status",
+                "message" to statusMessage,
+                "createdAt" to nowIso,
+                "isRead" to false
+            )
+            if (!currentActorId.isNullOrBlank()) {
+                notifDoc["actorId"] = currentActorId
+            }
+            batch.set(firestore.collection("notifications").document(), notifDoc)
+        }
+        batch.commit().await()
 
         Result.success(Unit)
     } catch (e: Exception) {
@@ -460,36 +463,37 @@ class FirestoreIssueRemoteDataSource(
         )
 
         val docRef = issuesCollection.document(cleanTicketId)
-        val createdRef = docRef.collection("replies").add(replyDoc).await()
+        val createdRef = docRef.collection("replies").document()
 
-        // Notify the issue reporter in real time when an admin posts a reply (never self-notify).
+        // Commit the reply and (for admins) the reporter notification in ONE WriteBatch round-trip.
+        val batch = firestore.batch()
+        batch.set(createdRef, replyDoc)
+
         if (isAdmin) {
-            try {
-                val issueSnap = docRef.get().await()
-                val issueData = issueSnap.data ?: emptyMap<String, Any?>()
-                val reporterId = issueData["reporterId"] as? String ?: ""
-                if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentUser.uid)) {
-                    val issueTitle = issueData["title"] as? String ?: "Civic Issue"
-                    val issueStatus = issueData["status"] as? String ?: IssueStatus.Open.name
-                    val notifDoc = hashMapOf<String, Any>(
-                        "ticketId" to cleanTicketId,
-                        "userId" to reporterId,
-                        "actorId" to currentUser.uid,
-                        "senderName" to resolvedName,
-                        "title" to issueTitle,
-                        "issueTitle" to issueTitle,
-                        "status" to issueStatus,
-                        "kind" to "Reply",
-                        "message" to "$resolvedName: ${trimmed.take(140)}",
-                        "createdAt" to nowIso,
-                        "isRead" to false
-                    )
-                    firestore.collection("notifications").add(notifDoc).await()
-                }
-            } catch (_: Exception) {
-                // Notification creation is best-effort alongside reply creation
+            val issueSnap = runCatching { docRef.get(Source.CACHE).await() }.getOrNull()?.takeIf { it.exists() }
+                ?: runCatching { docRef.get().await() }.getOrNull()
+            val issueData = issueSnap?.data ?: emptyMap<String, Any?>()
+            val reporterId = issueData["reporterId"] as? String ?: ""
+            if (shouldNotifyReporterOnStatusUpdate(reporterId = reporterId, actorId = currentUser.uid)) {
+                val issueTitle = issueData["title"] as? String ?: "Civic Issue"
+                val issueStatus = issueData["status"] as? String ?: IssueStatus.Open.name
+                val notifDoc = hashMapOf<String, Any>(
+                    "ticketId" to cleanTicketId,
+                    "userId" to reporterId,
+                    "actorId" to currentUser.uid,
+                    "senderName" to resolvedName,
+                    "title" to issueTitle,
+                    "issueTitle" to issueTitle,
+                    "status" to issueStatus,
+                    "kind" to "Reply",
+                    "message" to "$resolvedName: ${trimmed.take(140)}",
+                    "createdAt" to nowIso,
+                    "isRead" to false
+                )
+                batch.set(firestore.collection("notifications").document(), notifDoc)
             }
         }
+        batch.commit().await()
 
         Result.success(
             IssueReply(

@@ -4,6 +4,8 @@ const { FieldValue, getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 
 initializeApp();
+const db = getFirestore();
+const messaging = getMessaging();
 
 const STATUS_HEADINGS = {
   Open: "Report Opened",
@@ -49,7 +51,6 @@ functions.cloudEvent("sendIssueStatusPush", async (cloudEvent) => {
     return;
   }
 
-  const db = getFirestore();
   const notifDoc = await db.collection("notifications").doc(notifId).get();
   if (!notifDoc.exists) return;
 
@@ -89,7 +90,7 @@ functions.cloudEvent("sendIssueStatusPush", async (cloudEvent) => {
     // High-priority data-only FCM message so Android ALWAYS invokes
     // IssuegramMessagingService.onMessageReceived() (even when backgrounded/killed),
     // enforcing signed-in user / actorId / targetUserId checks and clean formatting.
-    const messageId = await getMessaging().send({
+    const messageId = await messaging.send({
       token: fcmToken,
       android: {
         priority: "high",
