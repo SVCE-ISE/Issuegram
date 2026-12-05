@@ -22,7 +22,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -627,8 +626,6 @@ private fun FloatingNavigationDock(
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 6.dp,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.height(58.dp)
             ) {
                 Row(
@@ -738,7 +735,6 @@ private fun FloatingNavigationDock(
                 onClick = onToggleFabMenu,
                 shape = RoundedCornerShape(fabCorner),
                 color = fabBg,
-                shadowElevation = 6.dp,
                 modifier = Modifier.size(58.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -768,7 +764,6 @@ private fun FabMenuOptionPill(
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primaryContainer,
-        shadowElevation = 5.dp,
         modifier = Modifier.height(48.dp)
     ) {
         Row(
