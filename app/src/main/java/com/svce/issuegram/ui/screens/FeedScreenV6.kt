@@ -175,7 +175,8 @@ fun FeedScreenV6(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val centeredBodyHeight = (maxHeight - topStatusInset - 72.dp - bottomBarPadding).coerceAtLeast(220.dp)
+        // Keep empty/loading total content strictly <= viewport height so an empty feed never scrolls.
+        val centeredBodyHeight = (maxHeight - topStatusInset - 61.dp - bottomBarPadding).coerceAtLeast(0.dp)
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -193,7 +194,9 @@ fun FeedScreenV6(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.surface),
-                contentPadding = PaddingValues(bottom = bottomBarPadding + Spacing.space6)
+                contentPadding = PaddingValues(
+                    bottom = if (issues.isEmpty()) bottomBarPadding else bottomBarPadding + Spacing.space6
+                )
             ) {
                 // --- TOP APP BAR ---
                 item(key = "feed_top_bar", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
@@ -337,8 +340,10 @@ fun FeedScreenV6(
                     }
                 }
 
-                item(key = "feed_top_spacer", span = { GridItemSpan(maxLineSpan) }) {
-                    Spacer(Modifier.height(Spacing.space3))
+                if (issues.isNotEmpty()) {
+                    item(key = "feed_top_spacer", span = { GridItemSpan(maxLineSpan) }) {
+                        Spacer(Modifier.height(Spacing.space3))
+                    }
                 }
 
                 if (uiState?.isLoading == true && issues.isEmpty()) {
